@@ -29,12 +29,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import kotlin.math.sqrt
@@ -58,10 +57,11 @@ class LiveSubtitleService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var audioRecord: AudioRecord? = null
     private var captureJob: Job? = null
+    private var processingJob: Job? = null
+    private val audioQueue = Channel<ByteArray>(capacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
 
     private val flowingThai = StringBuilder()
     private val recentContext = ArrayDeque<String>()
-    private val translationMutex = Mutex()
 
     override fun onCreate() {
         super.onCreate()
@@ -189,6 +189,16 @@ class LiveSubtitleService : Service() {
     private fun startChunkedCapture(record: AudioRecord) {
         overlay?.updateStatusColor(Color.rgb(16, 185, 129))
         captureJob?.cancel()
+        processingJob?.cancel()
+        processingJob = scope.launch(Dispatchers.IO) {
+            for (pcm in audioQueue) {
+                if (!isActive) break
+                runCatching { processAudioChunk(pcm) }
+                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
+                        _liveState.value = _liveState.value.copy(statusText = "ประมวลผลเสียงไม่สำเร็จ: ${error.message ?: "unknown"}")
+                    } }
+            }
+        }
         captureJob = scope.launch(Dispatchers.IO) {
             val readBuf = ByteArray(3200)
             val chunkOut = ByteArrayOutputStream()
@@ -214,46 +224,46 @@ class LiveSubtitleService : Service() {
 
                     if (hasSpeech && pcm.isNotEmpty()) {
                         hasSpeech = false
-                        processAudioChunk(pcm)
+                        audioQueue.trySend(pcm)
                     }
                 }
             }
         }
     }
 
-    private fun processAudioChunk(pcm: ByteArray) {
-        scope.launch(Dispatchers.IO) {
-            translationMutex.withLock {
-                val settings = repo.settings.value
-                val context = synchronized(recentContext) { recentContext.toList() }
+    private suspend fun processAudioChunk(pcm: ByteArray) {
+        val settings = repo.settings.value
+        val context = synchronized(recentContext) { recentContext.toList() }
 
-                val transcriptResult = asrClient.transcribe(pcm, settings)
-                if (transcriptResult.isFailure) {
-                    val message = transcriptResult.exceptionOrNull()?.message ?: "ASR เชื่อมต่อไม่ได้"
-                    withContext(Dispatchers.Main.immediate) {
-                        overlay?.updateStatusColor(Color.rgb(239, 68, 68))
-                        _liveState.value = _liveState.value.copy(statusText = "ASR ผิดพลาด: $message")
-                        if (flowingThai.isEmpty()) overlay?.updateTranscripts("", "[ASR: $message]")
-                    }
-                    return@withLock
-                }
-
-                val transcript = TranslatorClient.sanitizeSubtitle(transcriptResult.getOrNull().orEmpty())
-                if (transcript.isBlank()) return@withLock
-
-                withContext(Dispatchers.Main.immediate) {
-                    overlay?.updateStatusColor(Color.rgb(16, 185, 129))
-                }
-
-                val translationResult = translatorClient.translate(transcript, settings, context)
-                val translated = translationResult.getOrElse {
-                    "[แปลไม่สำเร็จ: ${it.message ?: "ข้อผิดพลาดไม่ทราบสาเหตุ"}]"
-                }
-                if (translated.isBlank()) return@withLock
-
-                appendFlowingChunk(transcript, translated, settings.bilingual, settings.sentenceNewLine)
+        val transcriptResult = asrClient.transcribe(pcm, settings)
+        if (transcriptResult.isFailure) {
+            val message = transcriptResult.exceptionOrNull()?.message ?: "ASR เชื่อมต่อไม่ได้"
+            withContext(Dispatchers.Main.immediate) {
+                overlay?.updateStatusColor(Color.rgb(239, 68, 68))
+                _liveState.value = _liveState.value.copy(statusText = "ASR ผิดพลาด: $message")
             }
+            return
         }
+
+        val transcript = TranslatorClient.sanitizeSubtitle(transcriptResult.getOrNull().orEmpty())
+        if (transcript.isBlank()) return
+
+        withContext(Dispatchers.Main.immediate) {
+            overlay?.updateStatusColor(Color.rgb(16, 185, 129))
+        }
+
+        val translationResult = translatorClient.translate(transcript, settings, context)
+        val translated = translationResult.getOrElse { error ->
+            withContext(Dispatchers.Main.immediate) {
+                _liveState.value = _liveState.value.copy(
+                    statusText = "แปลไม่สำเร็จ: ${error.message ?: "ข้อผิดพลาดไม่ทราบสาเหตุ"}"
+                )
+            }
+            return
+        }
+        if (translated.isBlank()) return
+
+        appendFlowingChunk(transcript, translated, settings.bilingual, settings.sentenceNewLine)
     }
 
     private suspend fun appendFlowingChunk(source: String, translated: String, bilingual: Boolean, newLine: Boolean) {
