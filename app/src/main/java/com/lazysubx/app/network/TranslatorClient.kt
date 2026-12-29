@@ -50,7 +50,7 @@ class TranslatorClient {
             }))
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.3)
-                put("maxOutputTokens", 160)
+                put("maxOutputTokens", 512)
             })
         }
 
@@ -98,7 +98,7 @@ class TranslatorClient {
         val bodyJson = JSONObject().apply {
             put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysPrompt))))
             put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
-            put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 160))
+            put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 512))
         }
 
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"

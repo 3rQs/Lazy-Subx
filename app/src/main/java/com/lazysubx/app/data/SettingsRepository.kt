@@ -45,12 +45,6 @@ class SettingsRepository(context: Context) {
             geminiModel = prefs.getString("geminiModel", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite",
             geminiApiKey = prefs.getString("geminiApiKey", "") ?: "",
             translationProvider = provider,
-            translatorName = prefs.getString("translatorName", "nvidia") ?: "nvidia",
-            translatorEndpoint = prefs.getString("translatorEndpoint", "https://integrate.api.nvidia.com/v1")
-                ?: "https://integrate.api.nvidia.com/v1",
-            translatorModel = prefs.getString("translatorModel", "nvidia/nemotron-3.5-lightning-30b-a3b")
-                ?: "nvidia/nemotron-3.5-lightning-30b-a3b",
-            translatorApiKey = prefs.getString("translatorApiKey", "") ?: "",
             systemPrompt = prefs.getString("systemPrompt", UserSettings.DEFAULT_PROMPT) ?: UserSettings.DEFAULT_PROMPT,
         )
     }
@@ -89,10 +83,6 @@ class SettingsRepository(context: Context) {
             .putString("geminiModel", s.geminiModel)
             .putString("geminiApiKey", s.geminiApiKey)
             .putString("translationProvider", s.translationProvider.name)
-            .putString("translatorName", s.translatorName)
-            .putString("translatorEndpoint", s.translatorEndpoint)
-            .putString("translatorModel", s.translatorModel)
-            .putString("translatorApiKey", s.translatorApiKey)
             .putString("systemPrompt", s.systemPrompt)
             .apply()
     }

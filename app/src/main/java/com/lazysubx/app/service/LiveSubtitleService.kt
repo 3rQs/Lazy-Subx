@@ -32,6 +32,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -326,61 +328,53 @@ class LiveSubtitleService : Service() {
         overlay?.updateStatusColor(Color.rgb(16, 185, 129))
         captureJob?.cancel()
         captureJob = scope.launch(Dispatchers.IO) {
-            val readBuf = ByteArray(3200)
-            val chunkOut = ByteArrayOutputStream()
-            var chunkStartMs = System.currentTimeMillis()
-            var hasSpeech = false
-
+            val queue = Channel<ByteArray>(8, BufferOverflow.DROP_OLDEST)
+            launch { for (pcm in queue) processAudioChunk(pcm) }
+            val buf = ByteArray(3200) // 100 ms
+            val preRoll = ArrayDeque<ByteArray>()
+            val speech = ByteArrayOutputStream()
+            var voiced = 0
+            var silent = 0
             while (isActive) {
-                val read = record.read(readBuf, 0, readBuf.size)
+                val read = record.read(buf, 0, buf.size)
                 if (read <= 0) continue
-
-                val rms = computeRms(readBuf, read)
                 val settings = repo.settings.value
-                if (rms >= minOf(settings.vadThreshold, 0.0015f)) {
-                    hasSpeech = true
+                val loud = computeRms(buf, read) >= minOf(settings.vadThreshold, 0.006f)
+                if (speech.size() == 0 && !loud) {
+                    preRoll.addLast(buf.copyOf(read))
+                    if (preRoll.size > 3) preRoll.removeFirst()
+                    continue
                 }
-                chunkOut.write(readBuf, 0, read)
-
-                val elapsed = System.currentTimeMillis() - chunkStartMs
-                if (elapsed >= settings.chunkDurationMs) {
-                    val pcm = chunkOut.toByteArray()
-                    chunkOut.reset()
-                    chunkStartMs = System.currentTimeMillis()
-
-                    if (hasSpeech && pcm.isNotEmpty()) {
-                        hasSpeech = false
-                        processAudioChunk(pcm)
-                    }
+                preRoll.forEach { speech.write(it) }
+                preRoll.clear()
+                speech.write(buf, 0, read)
+                if (loud) { voiced++; silent = 0 } else silent++
+                val maxBytes = (settings.chunkDurationMs * 3).coerceIn(6000, 12000) * 32
+                if (silent >= 6 || speech.size() >= maxBytes) {
+                    if (voiced >= 3) queue.trySend(speech.toByteArray())
+                    speech.reset()
+                    voiced = 0
+                    silent = 0
                 }
             }
         }
     }
 
-    private fun processAudioChunk(pcm: ByteArray) {
-        scope.launch(Dispatchers.IO) {
-            val settings = repo.settings.value
-            val ctx = synchronized(recentContext) { recentContext.toList() }
+    private suspend fun processAudioChunk(pcm: ByteArray) {
+        val settings = repo.settings.value
+        val context = synchronized(flowingThai) { recentContext.toList() }
+        val heard = asrClient.transcribe(pcm, settings).getOrElse { showError("ASR", it); return }
+        val source = TranslatorClient.sanitizeSubtitle(heard)
+        if (source.isBlank()) return
+        val thai = translatorClient.translate(source, settings, context)
+            .getOrElse { showError("แปล", it); return }
+        if (thai.isNotBlank()) appendFlowingChunk(source, thai, settings.bilingual, settings.sentenceNewLine)
+    }
 
-            val asrRes = asrClient.transcribe(pcm, settings)
-            if (asrRes.isFailure) {
-                val err = asrRes.exceptionOrNull()?.message ?: "ASR เชื่อมต่อไม่ได้"
-                scope.launch(Dispatchers.Main) {
-                    overlay?.updateStatusColor(Color.rgb(239, 68, 68))
-                    _liveState.value = _liveState.value.copy(statusText = "ASR ผิดพลาด: $err")
-                    if (flowingThai.isEmpty()) overlay?.updateTranscripts("", "[ASR: $err]")
-                }
-                return@launch
-            }
-            scope.launch(Dispatchers.Main) { overlay?.updateStatusColor(Color.rgb(16, 185, 129)) }
-            val cleanTranscript = TranslatorClient.sanitizeSubtitle(asrRes.getOrNull().orEmpty())
-            if (cleanTranscript.isBlank()) return@launch
-
-            val transRes = translatorClient.translate(cleanTranscript, settings, ctx)
-            val translated = transRes.getOrElse { "[แปลไม่สำเร็จ: ${it.message}]" }
-            if (translated.isBlank()) return@launch
-
-            appendFlowingChunk(cleanTranscript, translated, settings.bilingual, settings.sentenceNewLine)
+    private fun showError(stage: String, error: Throwable) {
+        scope.launch(Dispatchers.Main) {
+            overlay?.updateStatusColor(Color.rgb(239, 68, 68))
+            _liveState.value = _liveState.value.copy(statusText = "$stage ผิดพลาด: ${error.message}")
         }
     }
 
@@ -389,7 +383,7 @@ class LiveSubtitleService : Service() {
             val textNow: String
             synchronized(flowingThai) {
                 if (recentContext.size >= 10) recentContext.removeFirst()
-                recentContext.addLast(translated)
+                recentContext.addLast("$source => $translated")
 
                 if (flowingThai.isNotEmpty()) {
                     appendSentenceBoundary(flowingThai, newLine)

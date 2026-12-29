@@ -334,14 +334,6 @@ private fun ApiAndPromptTab(
     var asrTesting by remember { mutableStateOf(false) }
     var asrTestResult by remember { mutableStateOf<TestResult?>(null) }
 
-    var trName by remember(settings.translatorName) { mutableStateOf(settings.translatorName) }
-    var trEndpoint by remember(settings.translatorEndpoint) { mutableStateOf(settings.translatorEndpoint) }
-    var trModel by remember(settings.translatorModel) { mutableStateOf(settings.translatorModel) }
-    var trApiKey by remember(settings.translatorApiKey) { mutableStateOf(settings.translatorApiKey) }
-    var trTesting by remember { mutableStateOf(false) }
-    var trTestResult by remember { mutableStateOf<TestResult?>(null) }
-    var showTrKey by remember { mutableStateOf(false) }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -382,7 +374,7 @@ private fun ApiAndPromptTab(
             OutlinedTextField(
                 value = prompt,
                 onValueChange = { prompt = it },
-                label = { Text("System Prompt (ใช้ร่วมกับ Gemini & NVIDIA)") },
+                label = { Text("System Prompt (ใช้ร่วมกับ Gemini)") },
                 minLines = 3,
                 maxLines = 6,
                 modifier = Modifier.fillMaxWidth()
@@ -471,64 +463,6 @@ private fun ApiAndPromptTab(
             asrTestResult?.let { StatusBanner(it) }
         }
 
-        // ---- NVIDIA Card ----
-        SectionCard("#NVIDIA NIM (ตัวเลือกเสริม)") {
-            OutlinedTextField(value = trName, onValueChange = { trName = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = trEndpoint, onValueChange = { trEndpoint = it }, label = { Text("Endpoint") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = trModel, onValueChange = { trModel = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(
-                value = trApiKey,
-                onValueChange = { trApiKey = it },
-                label = { Text("NVIDIA API Key (nvapi-...)") },
-                singleLine = true,
-                visualTransformation = if (showTrKey) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(onClick = { showTrKey = !showTrKey }) {
-                        Icon(if (showTrKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = {
-                        repo.update {
-                            it.copy(
-                                translatorName = trName.trim(),
-                                translatorEndpoint = trEndpoint.trim(),
-                                translatorModel = trModel.trim(),
-                                translatorApiKey = trApiKey.trim()
-                            )
-                        }
-                        trTestResult = TestResult(true, "บันทึกการตั้งค่า NVIDIA แล้ว", 0)
-                    },
-                    modifier = Modifier.weight(1f)
-                ) { Text("บันทึก") }
-
-                OutlinedButton(
-                    enabled = !trTesting,
-                    onClick = {
-                        trTesting = true
-                        val draft = settings.copy(
-                            translationProvider = TranslationProvider.NVIDIA,
-                            translatorName = trName.trim(),
-                            translatorEndpoint = trEndpoint.trim(),
-                            translatorModel = trModel.trim(),
-                            translatorApiKey = trApiKey.trim(),
-                            systemPrompt = prompt.trim()
-                        )
-                        scope.launch {
-                            trTestResult = translatorClient.testConnection(draft).fold(onSuccess = { com.lazysubx.app.network.TestResult(true, it, 0L) }, onFailure = { com.lazysubx.app.network.TestResult(false, it.message ?: it.javaClass.simpleName, 0L) })
-                            trTesting = false
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                ) { Text(if (trTesting) "กำลังทดสอบ..." else "ทดสอบ") }
-            }
-
-            trTestResult?.let { StatusBanner(it) }
-        }
     }
 }
 

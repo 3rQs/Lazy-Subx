@@ -5,7 +5,6 @@ enum class TranslationProvider(val displayName: String) {
     GEMINI_CHUNK("Gemini 3.5 Flash Lite (ตัดช่วง)"),
     GEMINI_TEXT("Sensvoice + Gemini 3.5"),
     GOOGLE_DIRECT("Google แปลตรง"),
-    NVIDIA("NVIDIA NIM")
 }
 
 enum class SourceLanguageFocus(val code: String, val label: String) {
@@ -46,12 +45,7 @@ data class UserSettings(
     val geminiModel: String = "gemini-3.5-flash-lite",
     val geminiApiKey: String = "",
 
-    // NVIDIA NIM
     val translationProvider: TranslationProvider = TranslationProvider.GEMINI,
-    val translatorName: String = "nvidia",
-    val translatorEndpoint: String = "https://integrate.api.nvidia.com/v1",
-    val translatorModel: String = "nvidia/nemotron-3.5-lightning-30b-a3b",
-    val translatorApiKey: String = "",
     val systemPrompt: String = DEFAULT_PROMPT,
 ) {
     companion object {

@@ -4,17 +4,13 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import com.lazysubx.app.data.UserSettings
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
+import okhttp3.*
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 
+/** Gemini Live Translate: audio in -> source + translated transcripts (no system prompt support). */
 class GeminiLiveWebSocketClient(
     private val onStatus: (String, Boolean) -> Unit,
     private val onTranslatedDelta: (String) -> Unit,
@@ -24,233 +20,108 @@ class GeminiLiveWebSocketClient(
 ) {
     private val client = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .retryOnConnectionFailure(true)
         .build()
+    private val handler = Handler(Looper.getMainLooper())
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val sessionSeq = AtomicLong(0L)
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var ready = false
+    private var settings: UserSettings? = null
+    private var attempt = 0
 
-    @Volatile private var webSocket: WebSocket? = null
-    @Volatile private var isReady: Boolean = false
-    @Volatile private var closedByUser: Boolean = false
-    @Volatile private var latestSettings: UserSettings? = null
-    @Volatile private var reconnectAttempt: Int = 0
-
-    private var pendingReconnect: Runnable? = null
-    private var handshakeWatchdog: Runnable? = null
-
-    fun connect(settings: UserSettings) {
-        closedByUser = false
-        latestSettings = settings
-        reconnectAttempt = 0
-        cancelTimers()
-        openSocket(settings)
+    @Synchronized fun connect(settings: UserSettings) {
+        close()
+        this.settings = settings
+        attempt = 0
+        open()
     }
 
-    private fun openSocket(settings: UserSettings) {
-        if (closedByUser) return
-        val apiKey = settings.geminiApiKey.trim()
-        if (apiKey.isEmpty()) {
-            onStatus("กรุณาใส่ Gemini API Key ก่อนใช้งาน", false)
-            return
-        }
-
-        val sid = sessionSeq.incrementAndGet()
-        isReady = false
-        runCatching { webSocket?.cancel() }
-        webSocket = null
-
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
+    @Synchronized private fun open() {
+        val s = settings ?: return
+        val key = s.geminiApiKey.trim()
+        if (key.isEmpty()) { onStatus("กรุณาใส่ Gemini API Key", false); return }
+        onStatus("กำลังเชื่อมต่อ Gemini Live...", false)
         val request = Request.Builder()
-            .url(url)
-            .header("x-goog-api-key", apiKey)
+            .url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
+            .header("x-goog-api-key", key)
             .build()
-
-        onStatus(
-            if (reconnectAttempt == 0) "กำลังเชื่อมต่อ Gemini Live..."
-            else "กำลังเชื่อมต่อใหม่ (ครั้งที่ $reconnectAttempt)...",
-            false
-        )
-
-        val ws = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
-                if (sid != sessionSeq.get() || closedByUser) {
-                    ws.close(1000, "stale")
-                    return
-                }
-                val setupMsg = buildSetupJson(settings)
-                val sent = ws.send(setupMsg)
-                if (!sent) {
-                    scheduleReconnect(sid, "ส่งคำสั่งตั้งค่าไม่สำเร็จ")
-                    return
-                }
-                startHandshakeWatchdog(sid, ws)
-            }
-
-            override fun onMessage(ws: WebSocket, text: String) {
-                if (sid != sessionSeq.get() || closedByUser) return
-                handleServerJson(sid, text)
-            }
-
-            override fun onMessage(ws: WebSocket, bytes: ByteString) {
-                if (sid != sessionSeq.get() || closedByUser) return
-                handleServerJson(sid, bytes.utf8())
-            }
-
+        socket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) { ws.send(setup(s)) }
+            override fun onMessage(ws: WebSocket, text: String) = handle(ws, text)
+            override fun onMessage(ws: WebSocket, bytes: ByteString) = handle(ws, bytes.utf8())
             override fun onClosing(ws: WebSocket, code: Int, reason: String) {
-                if (sid != sessionSeq.get()) return
                 ws.close(1000, null)
+                retry(ws, "ปิด $code ${reason.take(80)}")
             }
-
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                if (sid != sessionSeq.get() || closedByUser) return
-                isReady = false
-                cancelWatchdog()
-                scheduleReconnect(sid, "การเชื่อมต่อถูกปิด ($code)")
-            }
-
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                if (sid != sessionSeq.get() || closedByUser) return
-                isReady = false
-                cancelWatchdog()
-                val codeInfo = response?.code?.let { "HTTP $it" } ?: (t.message ?: "เน็ตสะดุด")
-                scheduleReconnect(sid, codeInfo)
-            }
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) =
+                retry(ws, response?.let { "HTTP ${it.code}" } ?: t.message.orEmpty())
         })
-        webSocket = ws
     }
 
-    private fun startHandshakeWatchdog(sid: Long, ws: WebSocket) {
-        cancelWatchdog()
-        val task = Runnable {
-            if (sid == sessionSeq.get() && !isReady && !closedByUser) {
-                runCatching { ws.cancel() }
-                scheduleReconnect(sid, "เซิร์ฟเวอร์ตอบช้าเกิน 10 วิ")
-            }
-        }
-        handshakeWatchdog = task
-        mainHandler.postDelayed(task, 10_000L)
+    private fun setup(s: UserSettings): String {
+        val generation = JSONObject()
+            .put("responseModalities", JSONArray().put("AUDIO"))
+            .put("inputAudioTranscription", JSONObject())
+            .put("outputAudioTranscription", JSONObject())
+            .put("translationConfig", JSONObject()
+                // ถ้าไม่ระบุ ค่าเริ่มต้นคือภาษาอังกฤษ
+                .put("targetLanguageCode", s.targetLanguage.ifBlank { "th" })
+                .put("echoTargetLanguage", false))
+        val model = s.geminiLiveModel.ifBlank { "gemini-4-live-translate" }
+        return JSONObject().put("setup", JSONObject()
+            .put("model", "models/$model")
+            .put("generationConfig", generation)).toString()
     }
 
-    private fun cancelWatchdog() {
-        handshakeWatchdog?.let { mainHandler.removeCallbacks(it) }
-        handshakeWatchdog = null
-    }
-
-    private fun cancelTimers() {
-        cancelWatchdog()
-        pendingReconnect?.let { mainHandler.removeCallbacks(it) }
-        pendingReconnect = null
-    }
-
-    private fun scheduleReconnect(sid: Long, reason: String) {
-        if (closedByUser || sid != sessionSeq.get()) return
-        cancelTimers()
-        reconnectAttempt++
-        val delayMs = when (reconnectAttempt) {
-            1 -> 1500L
-            2 -> 3000L
-            3 -> 5000L
-            else -> 8000L
-        }
-        onStatus("เชื่อมต่อใหม่ใน ${delayMs / 1000} วิ ($reason)", false)
-        val task = Runnable {
-            val s = latestSettings
-            if (!closedByUser && s != null && sid == sessionSeq.get()) {
-                openSocket(s)
-            }
-        }
-        pendingReconnect = task
-        mainHandler.postDelayed(task, delayMs)
-    }
-
-    private fun buildSetupJson(settings: UserSettings): String {
-        val sysPrompt = settings.systemPrompt.trim().ifEmpty {
-            "แปลเสียงพูดภาษาญี่ปุ่นหรือจีนเป็นภาษาไทยแบบซับไตเติลธรรมชาติ กระชับ ลื่นไหล ไม่ต้องอธิบายเพิ่ม"
-        }
-        val setup = JSONObject().apply {
-            put("model", "models/gemini-4-live-translate")
-            put("generationConfig", JSONObject().apply {
-                put("responseModalities", JSONArray().put("AUDIO"))
-            })
-            put("outputAudioTranscription", JSONObject())
-            put("inputAudioTranscription", JSONObject())
-            put("systemInstruction", JSONObject().apply {
-                put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
-            })
-        }
-        return JSONObject().put("setup", setup).toString()
-    }
-
-    private fun handleServerJson(sid: Long, raw: String) {
+    private fun handle(ws: WebSocket, raw: String) {
+        if (ws !== socket) return
         runCatching {
             val obj = JSONObject(raw)
             if (obj.has("setupComplete")) {
-                cancelWatchdog()
-                isReady = true
-                reconnectAttempt = 0
+                ready = true
+                attempt = 0
                 onStatus("Gemini Live พร้อมแปลสด", true)
-                return
             }
-            if (obj.has("goAway")) {
-                isReady = false
-                scheduleReconnect(sid, "รีเฟรชเซสชันอัตโนมัติ")
-                return
+            if (obj.has("goAway")) { retry(ws, "ต่ออายุเซสชัน"); return }
+            val content = obj.optJSONObject("serverContent") ?: return
+            content.optJSONObject("inputTranscription")?.optString("text")
+                ?.takeIf { it.isNotEmpty() }?.let(onSourceDelta)
+            content.optJSONObject("outputTranscription")?.optString("text")
+                ?.takeIf { it.isNotEmpty() }?.let(onTranslatedDelta)
+            val parts = content.optJSONObject("modelTurn")?.optJSONArray("parts")
+            for (i in 0 until (parts?.length() ?: 0)) {
+                val data = parts?.optJSONObject(i)?.optJSONObject("inlineData")?.optString("data").orEmpty()
+                if (data.isNotEmpty()) onAudioOutPcm24k(Base64.decode(data, Base64.DEFAULT))
             }
-            val sc = obj.optJSONObject("serverContent") ?: return
-            sc.optJSONObject("outputTranscription")?.optString("text")?.let { txt ->
-                if (txt.isNotEmpty()) onTranslatedDelta(txt)
-            }
-            sc.optJSONObject("inputTranscription")?.optString("text")?.let { txt ->
-                if (txt.isNotEmpty()) onSourceDelta(txt)
-            }
-            sc.optJSONObject("modelTurn")?.optJSONArray("parts")?.let { parts ->
-                for (i in 0 until parts.length()) {
-                    val part = parts.optJSONObject(i) ?: continue
-                    val inline = part.optJSONObject("inlineData") ?: continue
-                    val mime = inline.optString("mimeType")
-                    val b64 = inline.optString("data")
-                    if (mime.startsWith("audio/pcm") && b64.isNotEmpty()) {
-                        val pcm = Base64.decode(b64, Base64.DEFAULT)
-                        onAudioOutPcm24k(pcm)
-                    }
-                }
-            }
-            if (sc.optBoolean("turnComplete", false)) {
-                onTurnComplete()
-            }
+            if (content.optBoolean("turnComplete")) onTurnComplete()
         }
+    }
+
+    @Synchronized private fun retry(ws: WebSocket, reason: String) {
+        if (ws !== socket) return
+        socket = null
+        ready = false
+        ws.cancel()
+        attempt++
+        val delay = minOf(attempt * 2000L, 15_000L)
+        onStatus("เชื่อมต่อใหม่ใน ${delay / 1000} วิ ($reason)", false)
+        handler.postDelayed({ open() }, delay)
     }
 
     fun sendPcm16kChunk(pcm: ByteArray, length: Int) {
-        val ws = webSocket ?: return
-        if (!isReady || closedByUser || length <= 0) return
-        val b64 = Base64.encodeToString(pcm, 0, length, Base64.NO_WRAP)
-        val payload = JSONObject().put(
-            "realtimeInput",
-            JSONObject().put(
-                "audio",
-                JSONObject()
-                    .put("mimeType", "audio/pcm;rate=16000")
-                    .put("data", b64)
-            )
-        ).toString()
-        val ok = ws.send(payload)
-        if (!ok) {
-            isReady = false
-            scheduleReconnect(sessionSeq.get(), "ส่งเสียงไม่ผ่าน")
-        }
+        val ws = socket ?: return
+        if (!ready || length <= 0) return
+        val audio = JSONObject()
+            .put("mimeType", "audio/pcm;rate=16000")
+            .put("data", Base64.encodeToString(pcm, 0, length, Base64.NO_WRAP))
+        ws.send(JSONObject().put("realtimeInput", JSONObject().put("audio", audio)).toString())
     }
 
-    fun close() {
-        closedByUser = true
-        sessionSeq.incrementAndGet()
-        isReady = false
-        cancelTimers()
-        runCatching { webSocket?.close(1000, "bye") }
-        webSocket = null
+    @Synchronized fun close() {
+        handler.removeCallbacksAndMessages(null)
+        settings = null
+        ready = false
+        socket?.close(1000, "bye")
+        socket = null
     }
 }
