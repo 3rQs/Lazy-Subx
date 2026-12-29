@@ -68,10 +68,13 @@ class GeminiLiveClient(
             override fun onMessage(webSocket: WebSocket, text: String) = handleServerMessage(text)
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 ready = false
-                val message = when (response?.code) {
-                    401, 403 -> "Gemini Live ปฏิเสธ API Key หรือยังไม่มีสิทธิ์ใช้โมเดล"
-                    404 -> "ไม่พบ Gemini Live model ที่ตั้งค่าไว้"
-                    else -> "การเชื่อมต่อ Gemini Live ขัดข้อง กรุณาตรวจสอบอินเทอร์เน็ตและสิทธิ์ API"
+                val httpCode = response?.code
+                val detail = t.message?.takeIf { it.isNotBlank() }?.take(180)
+                val message = when (httpCode) {
+                    401, 403 -> "Gemini Live ปฏิเสธ API Key หรือยังไม่มีสิทธิ์ใช้โมเดล (HTTP $httpCode)"
+                    404 -> "ไม่พบ Gemini Live model ที่ตั้งค่าไว้ (HTTP 404)"
+                    null -> "WebSocket Gemini Live เชื่อมต่อล้มเหลว" + (detail?.let { ": $it" } ?: "")
+                    else -> "Gemini Live เชื่อมต่อล้มเหลว (HTTP $httpCode)" + (detail?.let { ": $it" } ?: "")
                 }
                 reportFailure(message)
             }
@@ -82,8 +85,18 @@ class GeminiLiveClient(
                 }
             }
         })
-        withTimeout(15_000L) { setupReady.await() }
-        ready = true
+        try {
+            // Live model startup can take longer than a normal REST request.
+            // Keep the wait bounded, but allow slower session initialization.
+            withTimeout(30_000L) { setupReady.await() }
+            ready = true
+        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+            socket?.cancel()
+            throw IllegalStateException(
+                "Gemini Live ไม่ตอบกลับ setupComplete ภายใน 30 วินาที (ตรวจสอบชื่อโมเดล สิทธิ์ API และการเชื่อมต่อ)",
+                error
+            )
+        }
     }
 
     private fun handleServerMessage(raw: String) {
