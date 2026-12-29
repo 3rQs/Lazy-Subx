@@ -3,7 +3,7 @@ package com.lazysubx.app.data
 enum class TranslationProvider(val displayName: String) {
     GEMINI("Gemini Context-Aware (ASR + Translation)"),
     GEMINI_CHUNK("Gemini 3.5 Flash Lite (ตัดช่วง)"),
-    GEMINI_TEXT("Sensvoice + Gemini 3.5"),
+    GEMINI_TEXT("Fun-voice Asr + Gemini"),
     GOOGLE_DIRECT("Google แปลตรง"),
     NVIDIA("NVIDIA NIM")
 }
