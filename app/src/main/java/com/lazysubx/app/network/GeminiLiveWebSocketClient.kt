@@ -68,6 +68,7 @@ class GeminiLiveWebSocketClient(
         val model = s.geminiLiveModel.ifBlank { "gemini-4-live-translate" }
         return JSONObject().put("setup", JSONObject()
             .put("model", "models/$model")
+            .put("generationConfig", generation).put("inputAudioTranscription", JSONObject()).put("outputAudioTranscription", JSONObject())).toString()
     }
 
     private fun handle(ws: WebSocket, raw: String) {
