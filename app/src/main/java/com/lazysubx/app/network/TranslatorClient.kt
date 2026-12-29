@@ -75,8 +75,11 @@ class TranslatorClient {
             put("messages", messages)
             put("temperature", 0.3)
             put("top_p", 0.9)
-            put("max_tokens", 256)
+            put("max_tokens", 512)
             put("stream", false)
+            put("chat_template_kwargs", JSONObject().apply {
+                put("enable_thinking", false)
+            })
         }
 
         val req = Request.Builder()
@@ -93,11 +96,17 @@ class TranslatorClient {
                 error("NVIDIA HTTP ${resp.code}: ${body.take(220)}")
             }
             val json = JSONObject(body)
-            val content = json.getJSONArray("choices")
+            val msg = json.getJSONArray("choices")
                 .getJSONObject(0)
                 .getJSONObject("message")
-                .optString("content", "")
-            content.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+
+            val rawContent = if (msg.isNull("content")) "" else msg.optString("content", "")
+            val cleaned = rawContent
+                .replace(Regex("<think>[\\s\\S]*?</think>"), "")
+                .trim()
+
+            require(cleaned.isNotBlank()) { "โมเดลไม่ได้ส่งข้อความคำแปลกลับมา" }
+            cleaned
         }
     }
 
