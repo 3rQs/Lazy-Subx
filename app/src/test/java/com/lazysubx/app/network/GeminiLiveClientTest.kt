@@ -14,6 +14,16 @@ class GeminiLiveClientTest {
         assertTrue(setup.has("outputAudioTranscription"))
         assertEquals("th", setup.getJSONObject("generationConfig").getJSONObject("translationConfig").getString("targetLanguageCode"))
     }
+    @Test fun liveSetupIncludesNaturalThaiAndPreviousSessionContext() {
+        val setup = JSONObject(
+            GeminiLiveClient.buildSetupMessage("gemini-4-live-translate", "th", "คนเดิมกำลังอธิบายเหตุการณ์ต่อเนื่อง")
+        ).getJSONObject("setup")
+        val instruction = setup.getJSONObject("systemInstruction")
+            .getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(instruction.contains("natural, concise Thai"))
+        assertTrue(instruction.contains("คนเดิมกำลังอธิบายเหตุการณ์ต่อเนื่อง"))
+    }
+
     @Test fun audioFramesUseExactPcm16kMonoProtocol() {
         val frame = ByteArray(GeminiLiveClient.AUDIO_FRAME_BYTES) { (it % 127).toByte() }
         val audio = JSONObject(GeminiLiveClient.buildAudioMessage(frame)).getJSONObject("realtimeInput").getJSONObject("audio")
