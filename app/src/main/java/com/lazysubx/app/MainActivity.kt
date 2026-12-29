@@ -278,7 +278,8 @@ private fun HomeTab(
                     color = Color.White
                 )
                 Text(
-                    "ASR: Fun-voice Asr  •  แปลไทย: Gemini 3.5 Flash-Lite",
+                    if (settings.geminiLiveEnabled) "Gemini Live Translate · เสียงสด → ไทย"
+                    else "Fun-voice ASR → Gemini Text Translation",
                     fontSize = 12.sp,
                     color = Color(0xFFCBD5E1)
                 )
@@ -318,9 +319,16 @@ private fun HomeTab(
         }
 
         SectionCard("ระบบถอดเสียงและแปลภาษา") {
-            Text("ถอดเสียง: Fun-voice Asr", color = Color.White, fontSize = 14.sp)
-            Text("แปลเป็นภาษาไทย: Gemini 3.5 Flash-Lite", color = Color.White, fontSize = 14.sp)
-            Text("ระบบใช้ตัวแปลเพียงตัวเดียว เพื่อลดความสับสนจากการเลือกผู้ให้บริการหลายแบบ", color = Color(0xFF94A3B8), fontSize = 12.sp)
+            Text(
+                if (settings.geminiLiveEnabled) "โหมดหลัก: Gemini Live แปลเสียงญี่ปุ่น/จีนเป็นไทยโดยตรง"
+                else "โหมดสำรอง: Fun-voice ASR → Gemini ${settings.geminiModel}",
+                color = Color.White, fontSize = 14.sp
+            )
+            Text(
+                if (settings.geminiLiveEnabled) "ไม่ต้องรอถอดเสียงเป็นไฟล์ทีละ 3 วินาที และใช้บริบทจาก Live session ต่อเนื่อง"
+                else "แยกถอดเสียงและแปลข้อความ เหมาะสำหรับกรณีที่ Gemini Live ใช้งานไม่ได้",
+                color = Color(0xFF94A3B8), fontSize = 12.sp
+            )
         }
 
         SectionCard("คำแปลล่าสุด") {
@@ -344,6 +352,8 @@ private fun ApiAndPromptTab(
     val scope = rememberCoroutineScope()
 
     var geminiModel by remember(settings.geminiModel) { mutableStateOf(settings.geminiModel) }
+    var geminiLiveModel by remember(settings.geminiLiveModel) { mutableStateOf(settings.geminiLiveModel) }
+    var geminiLiveEnabled by remember(settings.geminiLiveEnabled) { mutableStateOf(settings.geminiLiveEnabled) }
     var geminiApiKey by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
     var showGeminiKey by remember { mutableStateOf(false) }
     var geminiTesting by remember { mutableStateOf(false) }
@@ -367,11 +377,31 @@ private fun ApiAndPromptTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // ---- Gemini Card (Primary) ----
-        SectionCard("#Gemini · สตรีมสดแบบ Mimi (ค่าหลัก)") {
+        SectionCard("#Gemini · ระบบแปลสด") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("ใช้ Gemini Live แปลเสียงโดยตรง", color = Color.White, fontSize = 14.sp)
+                    Text("ปิดเพื่อใช้ Fun-voice ASR + Gemini แบบเดิม", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                }
+                Switch(checked = geminiLiveEnabled, onCheckedChange = { geminiLiveEnabled = it })
+            }
+            if (geminiLiveEnabled) {
+                OutlinedTextField(
+                    value = geminiLiveModel,
+                    onValueChange = { geminiLiveModel = it },
+                    label = { Text("Live model (ค่าแนะนำ: gemini-4-live-translate)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             OutlinedTextField(
                 value = geminiModel,
                 onValueChange = { geminiModel = it },
-                label = { Text("Gemini Model (เช่น gemini-3.5-flash-lite)") },
+                label = { Text("Text translation fallback model (gemini-3.5-flash-lite)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -404,6 +434,8 @@ private fun ApiAndPromptTab(
                         repo.update {
                             it.copy(
                                 geminiModel = geminiModel.trim(),
+                                geminiLiveModel = geminiLiveModel.trim(),
+                                geminiLiveEnabled = geminiLiveEnabled,
                                 geminiApiKey = geminiApiKey.trim(),
                                 systemPrompt = prompt.trim()
                             )
@@ -418,12 +450,25 @@ private fun ApiAndPromptTab(
                     onClick = {
                         geminiTesting = true
                         val draft = settings.copy(
-                                geminiModel = geminiModel.trim(),
+                            geminiModel = geminiModel.trim(),
+                            geminiLiveModel = geminiLiveModel.trim(),
+                            geminiLiveEnabled = geminiLiveEnabled,
                             geminiApiKey = geminiApiKey.trim(),
                             systemPrompt = prompt.trim()
                         )
                         scope.launch {
-                            geminiTestResult = translatorClient.testConnection(draft).fold(onSuccess = { com.lazysubx.app.network.TestResult(true, it, 0L) }, onFailure = { com.lazysubx.app.network.TestResult(false, it.message ?: it.javaClass.simpleName, 0L) })
+                            geminiTestResult = if (draft.geminiLiveEnabled) {
+                                com.lazysubx.app.network.GeminiLiveClient(
+                                    apiKey = draft.geminiApiKey,
+                                    model = draft.geminiLiveModel,
+                                    targetLanguage = draft.targetLanguage
+                                ).testConnection()
+                            } else {
+                                translatorClient.testConnection(draft).fold(
+                                    onSuccess = { com.lazysubx.app.network.TestResult(true, it, 0L) },
+                                    onFailure = { com.lazysubx.app.network.TestResult(false, it.message ?: it.javaClass.simpleName, 0L) }
+                                )
+                            }
                             geminiTesting = false
                         }
                     },
@@ -545,7 +590,11 @@ private fun OverlaySettingsTab(settings: UserSettings, repo: SettingsRepository)
                 }
             }
 
-            Text("ช่วงเวลาตัดเสียงส่งถอดความ: ${settings.chunkDurationMs / 1000.0} วินาที", fontSize = 13.sp)
+            Text(
+                if (settings.geminiLiveEnabled) "โหมด Live ส่งเสียงเป็นเฟรม 100 ms โดยไม่ใช้ตัวตัดช่วง ASR"
+                else "ช่วงเวลาตัดเสียงส่งถอดความ: ${settings.chunkDurationMs / 1000.0} วินาที",
+                fontSize = 13.sp
+            )
             Slider(
                 value = settings.chunkDurationMs.toFloat(),
                 onValueChange = { ms -> repo.update { it.copy(chunkDurationMs = ms.toInt()) } },

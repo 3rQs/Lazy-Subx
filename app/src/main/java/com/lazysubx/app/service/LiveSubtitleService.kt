@@ -18,10 +18,12 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.lazysubx.app.MainActivity
 import com.lazysubx.app.data.SettingsRepository
 import com.lazysubx.app.network.AsrClient
+import com.lazysubx.app.network.GeminiLiveClient
 import com.lazysubx.app.network.TranslatorClient
 import com.lazysubx.app.overlay.SubtitleOverlayController
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +60,10 @@ class LiveSubtitleService : Service() {
     private var audioRecord: AudioRecord? = null
     private var captureJob: Job? = null
     private var processingJob: Job? = null
+    private var liveConnectJob: Job? = null
+    private var liveClient: GeminiLiveClient? = null
+    private var liveDraftSource: String = ""
+    private var liveDraftThai: String = ""
     private val audioQueue = Channel<ByteArray>(capacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
 
     private val flowingThai = StringBuilder()
@@ -81,6 +87,8 @@ class LiveSubtitleService : Service() {
                 synchronized(flowingThai) {
                     flowingThai.clear()
                     recentContext.clear()
+                    liveDraftSource = ""
+                    liveDraftThai = ""
                 }
                 overlay?.updateTranscripts("", "กำลังเชื่อมต่อใหม่และฟังเสียงสื่อ...")
             },
@@ -170,10 +178,114 @@ class LiveSubtitleService : Service() {
             .build()
 
         audioRecord = record
-        record.startRecording()
-
         val settings = repo.settings.value
-        startChunkedCapture(record)
+        if (settings.geminiLiveEnabled) {
+            liveConnectJob?.cancel()
+            val client = GeminiLiveClient(
+                apiKey = settings.geminiApiKey,
+                model = settings.geminiLiveModel,
+                targetLanguage = settings.targetLanguage,
+                onDraft = { source, translated ->
+                    scope.launch(Dispatchers.Main.immediate) { renderLiveDraft(source, translated) }
+                },
+                onFinal = { source, translated ->
+                    scope.launch(Dispatchers.Main.immediate) {
+                        appendFlowingChunk(source, translated, settings.bilingual, settings.sentenceNewLine)
+                    }
+                },
+                onError = { message ->
+                    scope.launch(Dispatchers.Main.immediate) {
+                        _liveState.value = _liveState.value.copy(statusText = message)
+                        overlay?.updateStatusColor(Color.rgb(239, 68, 68))
+                        overlay?.updateTranscripts("", message)
+                        Toast.makeText(this@LiveSubtitleService, message, Toast.LENGTH_LONG).show()
+                        stopSelf()
+                    }
+                }
+            )
+            liveClient = client
+            liveConnectJob = scope.launch(Dispatchers.IO) {
+                try {
+                    client.connect()
+                    withContext(Dispatchers.Main.immediate) {
+                        _liveState.value = _liveState.value.copy(statusText = "Gemini Live เชื่อมต่อแล้ว กำลังฟังเสียง")
+                        overlay?.updateStatusColor(Color.rgb(16, 185, 129))
+                        startGeminiLiveCapture(record, client)
+                    }
+                } catch (error: Exception) {
+                    client.close()
+                    liveClient = null
+                    withContext(Dispatchers.Main.immediate) {
+                        if (settings.asrEndpoint.isNotBlank()) {
+                            _liveState.value = _liveState.value.copy(statusText = "Gemini Live ใช้ไม่ได้ กำลังสลับไป Fun-voice + Gemini")
+                            record.startRecording()
+                            startChunkedCapture(record)
+                        } else {
+                            _liveState.value = _liveState.value.copy(
+                                isRunning = false,
+                                statusText = "Gemini Live เชื่อมต่อไม่ได้: ${error.message ?: "ตรวจสอบ API Key และสิทธิ์โมเดล"}"
+                            )
+                            overlay?.updateStatusColor(Color.rgb(239, 68, 68))
+                            overlay?.updateTranscripts("", _liveState.value.statusText)
+                            Toast.makeText(this@LiveSubtitleService, _liveState.value.statusText, Toast.LENGTH_LONG).show()
+                            stopSelf()
+                        }
+                    }
+                }
+            }
+        } else {
+            record.startRecording()
+            startChunkedCapture(record)
+        }
+    }
+
+    private fun startGeminiLiveCapture(record: AudioRecord, client: GeminiLiveClient) {
+        record.startRecording()
+        captureJob?.cancel()
+        captureJob = scope.launch(Dispatchers.IO) {
+            val readBuffer = ByteArray(GeminiLiveClient.AUDIO_FRAME_BYTES)
+            val pending = ByteArrayOutputStream(GeminiLiveClient.AUDIO_FRAME_BYTES * 2)
+            while (isActive) {
+                val read = record.read(readBuffer, 0, readBuffer.size)
+                if (read < 0) error("AudioRecord อ่านเสียงไม่สำเร็จ ($read)")
+                if (read == 0) continue
+                pending.write(readBuffer, 0, read)
+                val buffered = pending.toByteArray()
+                var offset = 0
+                while (buffered.size - offset >= GeminiLiveClient.AUDIO_FRAME_BYTES && isActive) {
+                    val frame = buffered.copyOfRange(offset, offset + GeminiLiveClient.AUDIO_FRAME_BYTES)
+                    if (!client.sendAudio(frame)) {
+                        withContext(Dispatchers.Main.immediate) {
+                            _liveState.value = _liveState.value.copy(statusText = "ส่งเสียงไป Gemini Live ไม่ทัน ระบบหยุดเพื่อป้องกันเสียงตกหล่น")
+                            overlay?.updateStatusColor(Color.rgb(239, 68, 68))
+                            overlay?.updateTranscripts("", _liveState.value.statusText)
+                            stopSelf()
+                        }
+                        return@launch
+                    }
+                    offset += GeminiLiveClient.AUDIO_FRAME_BYTES
+                }
+                pending.reset()
+                if (offset < buffered.size) pending.write(buffered, offset, buffered.size - offset)
+            }
+        }
+    }
+
+    private fun renderLiveDraft(source: String, translated: String) {
+        val settings = repo.settings.value
+        val displayText: String
+        synchronized(flowingThai) {
+            liveDraftSource = source
+            liveDraftThai = translated
+            displayText = buildString {
+                append(flowingThai)
+                if (liveDraftThai.isNotBlank()) {
+                    if (isNotEmpty()) append(if (settings.sentenceNewLine) "\n" else "  ")
+                    append(liveDraftThai.trim())
+                }
+            }
+        }
+        overlay?.updateTranscripts(if (settings.bilingual) source else "", displayText)
     }
 
     private fun appendSentenceBoundary(sb: StringBuilder, newLine: Boolean) {
@@ -276,6 +388,8 @@ class LiveSubtitleService : Service() {
         withContext(Dispatchers.Main.immediate) {
             val textNow: String
             synchronized(flowingThai) {
+                liveDraftSource = ""
+                liveDraftThai = ""
                 if (recentContext.size >= 10) recentContext.removeFirst()
                 recentContext.addLast(source)
 
@@ -308,6 +422,10 @@ class LiveSubtitleService : Service() {
     override fun onDestroy() {
         captureJob?.cancel()
         processingJob?.cancel()
+        liveConnectJob?.cancel()
+        runCatching { liveClient?.finishInput() }
+        runCatching { liveClient?.close() }
+        liveClient = null
         audioQueue.cancel()
         runCatching { audioRecord?.stop() }
         runCatching { audioRecord?.release() }

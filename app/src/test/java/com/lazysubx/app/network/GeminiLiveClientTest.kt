@@ -1,0 +1,29 @@
+package com.lazysubx.app.network
+
+import java.util.Base64
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GeminiLiveClientTest {
+    @Test fun setupRequestsThaiTranslationAndBothTranscriptionStreams() {
+        val setup = JSONObject(GeminiLiveClient.buildSetupMessage("gemini-4-live-translate", "th")).getJSONObject("setup")
+        assertEquals("models/gemini-4-live-translate", setup.getString("model"))
+        assertTrue(setup.has("inputAudioTranscription"))
+        assertTrue(setup.has("outputAudioTranscription"))
+        assertEquals("th", setup.getJSONObject("generationConfig").getJSONObject("translationConfig").getString("targetLanguageCode"))
+    }
+    @Test fun audioFramesUseExactPcm16kMonoProtocol() {
+        val frame = ByteArray(GeminiLiveClient.AUDIO_FRAME_BYTES) { (it % 127).toByte() }
+        val audio = JSONObject(GeminiLiveClient.buildAudioMessage(frame)).getJSONObject("realtimeInput").getJSONObject("audio")
+        assertEquals("audio/pcm;rate=16000", audio.getString("mimeType"))
+        assertTrue(Base64.getDecoder().decode(audio.getString("data")).contentEquals(frame))
+    }
+    @Test(expected = IllegalArgumentException::class) fun audioEncoderRejectsIncompleteFrames() {
+        GeminiLiveClient.buildAudioMessage(ByteArray(100))
+    }
+    @Test fun streamEndUsesRealtimeInputAudioStreamEnd() {
+        assertTrue(JSONObject(GeminiLiveClient.audioStreamEndMessage()).getJSONObject("realtimeInput").getBoolean("audioStreamEnd"))
+    }
+}

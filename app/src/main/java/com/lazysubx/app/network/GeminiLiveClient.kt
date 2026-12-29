@@ -1,0 +1,229 @@
+package com.lazysubx.app.network
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Gemini Live Translation: continuous PCM input, source/translation transcript events. */
+class GeminiLiveClient(
+    private val apiKey: String,
+    private val model: String = DEFAULT_MODEL,
+    private val targetLanguage: String = "th",
+    private val onDraft: (source: String, translated: String) -> Unit = { _, _ -> },
+    private val onFinal: (source: String, translated: String) -> Unit = { _, _ -> },
+    private val onError: (message: String) -> Unit = {},
+) {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+    private val setupReady = CompletableDeferred<Unit>()
+    private val closed = AtomicBoolean(false)
+    private val errorDelivered = AtomicBoolean(false)
+    private val transcriptLock = Any()
+    private val audioLock = Any()
+    private val pendingAudio = ByteArrayOutputStream(AUDIO_FRAME_BYTES * 2)
+    private val sourceText = StringBuilder()
+    private val translatedText = StringBuilder()
+
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var ready = false
+
+    suspend fun connect() {
+        require(apiKey.isNotBlank()) { "กรุณาใส่ Gemini API Key" }
+        require(model.matches(Regex("[A-Za-z0-9._-]+"))) { "ชื่อ Gemini Live model ไม่ถูกต้อง" }
+        require(targetLanguage.isNotBlank()) { "กรุณากำหนดภาษาเป้าหมาย" }
+        val request = Request.Builder().url(ENDPOINT).header("x-goog-api-key", apiKey.trim()).build()
+
+        socket = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (!webSocket.send(buildSetupMessage(model, targetLanguage))) {
+                    reportFailure("ส่งคำสั่งเริ่ม Gemini Live ไม่สำเร็จ")
+                }
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) = handleServerMessage(text)
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                ready = false
+                val message = when (response?.code) {
+                    401, 403 -> "Gemini Live ปฏิเสธ API Key หรือยังไม่มีสิทธิ์ใช้โมเดล"
+                    404 -> "ไม่พบ Gemini Live model ที่ตั้งค่าไว้"
+                    else -> "การเชื่อมต่อ Gemini Live ขัดข้อง กรุณาตรวจสอบอินเทอร์เน็ตและสิทธิ์ API"
+                }
+                reportFailure(message)
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (!closed.get()) {
+                    ready = false
+                    reportFailure("Gemini Live ปิดการเชื่อมต่อ (รหัส $code)")
+                }
+            }
+        })
+        withTimeout(15_000L) { setupReady.await() }
+        ready = true
+    }
+
+    private fun handleServerMessage(raw: String) {
+        val root = runCatching { JSONObject(raw) }.getOrElse {
+            reportFailure("Gemini Live ส่งข้อมูลที่อ่านไม่ได้")
+            return
+        }
+        if (root.has("error")) {
+            val status = root.optJSONObject("error")?.optString("status").orEmpty()
+            val message = when (status) {
+                "UNAUTHENTICATED", "PERMISSION_DENIED" -> "Gemini Live ไม่มีสิทธิ์เข้าถึง API หรือโมเดลนี้"
+                "NOT_FOUND" -> "ไม่พบ Gemini Live model ที่ตั้งค่าไว้"
+                else -> "Gemini Live ปฏิเสธการตั้งค่าเซสชัน"
+            }
+            setupReady.completeExceptionally(IllegalStateException(message))
+            reportFailure(message)
+            return
+        }
+        if (root.has("setupComplete")) {
+            setupReady.complete(Unit)
+            return
+        }
+        if (root.has("goAway")) {
+            reportFailure("Gemini Live แจ้งให้ปิดเซสชัน กรุณาเริ่มใหม่")
+            return
+        }
+        val content = root.optJSONObject("serverContent") ?: return
+        var draftSource = ""
+        var draftTranslation = ""
+        var changed = false
+        synchronized(transcriptLock) {
+            val input = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
+            val output = content.optJSONObject("outputTranscription")?.optString("text").orEmpty()
+            if (input.isNotBlank()) { sourceText.append(input); changed = true }
+            if (output.isNotBlank()) { translatedText.append(output); changed = true }
+            draftSource = sourceText.toString()
+            draftTranslation = translatedText.toString()
+        }
+        if (changed) runCatching { onDraft(draftSource, draftTranslation) }
+        if (content.optBoolean("interrupted")) {
+            synchronized(transcriptLock) { sourceText.clear(); translatedText.clear() }
+            runCatching { onDraft("", "") }
+            return
+        }
+        if (content.optBoolean("turnComplete")) {
+            val source: String
+            val translated: String
+            synchronized(transcriptLock) {
+                source = sourceText.toString().trim()
+                translated = translatedText.toString().trim()
+                sourceText.clear()
+                translatedText.clear()
+            }
+            if (source.isNotBlank() && translated.isNotBlank()) runCatching { onFinal(source, translated) }
+            runCatching { onDraft("", "") }
+        }
+    }
+
+    /** Accepts arbitrary PCM and emits only complete 100 ms frames. */
+    fun sendAudio(pcm16kMono: ByteArray): Boolean = synchronized(audioLock) {
+        if (!ready || closed.get()) return@synchronized false
+        pendingAudio.write(pcm16kMono)
+        val all = pendingAudio.toByteArray()
+        var offset = 0
+        while (all.size - offset >= AUDIO_FRAME_BYTES) {
+            if (!sendFrame(all.copyOfRange(offset, offset + AUDIO_FRAME_BYTES))) return@synchronized false
+            offset += AUDIO_FRAME_BYTES
+        }
+        pendingAudio.reset()
+        if (offset < all.size) pendingAudio.write(all, offset, all.size - offset)
+        true
+    }
+
+    fun finishInput() {
+        synchronized(audioLock) {
+            if (!ready || closed.get()) return
+            val remainder = pendingAudio.toByteArray()
+            pendingAudio.reset()
+            if (remainder.isNotEmpty()) {
+                val padded = ByteArray(AUDIO_FRAME_BYTES)
+                remainder.copyInto(padded, endIndex = minOf(remainder.size, padded.size))
+                sendFrame(padded)
+            }
+            socket?.send(audioStreamEndMessage())
+        }
+    }
+
+    private fun sendFrame(frame: ByteArray): Boolean {
+        if (frame.size != AUDIO_FRAME_BYTES) return false
+        val activeSocket = socket ?: return false
+        if (activeSocket.queueSize() > MAX_OUTBOUND_QUEUE_BYTES) return false
+        return activeSocket.send(buildAudioMessage(frame))
+    }
+
+    private fun reportFailure(message: String) {
+        ready = false
+        setupReady.completeExceptionally(IllegalStateException(message))
+        if (!closed.get() && errorDelivered.compareAndSet(false, true)) runCatching { onError(message) }
+    }
+
+    fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        ready = false
+        socket?.close(1000, "session finished")
+        socket = null
+        http.connectionPool.evictAll()
+        http.dispatcher.executorService.shutdown()
+    }
+
+    suspend fun testConnection(): TestResult {
+        val started = System.currentTimeMillis()
+        return try {
+            connect()
+            val elapsed = System.currentTimeMillis() - started
+            close()
+            TestResult(true, "Gemini Live เชื่อมต่อและตั้งค่าเซสชันสำเร็จ (\${elapsed}ms)", elapsed)
+        } catch (error: Exception) {
+            close()
+            val elapsed = System.currentTimeMillis() - started
+            TestResult(false, error.message ?: "Gemini Live connection failed", elapsed)
+        }
+    }
+
+    companion object {
+        const val DEFAULT_MODEL = "gemini-4-live-translate"
+        const val SAMPLE_RATE_HZ = 16_000
+        const val AUDIO_FRAME_DURATION_MS = 100
+        const val AUDIO_FRAME_BYTES = SAMPLE_RATE_HZ * 2 * AUDIO_FRAME_DURATION_MS / 1000
+        private const val MAX_OUTBOUND_QUEUE_BYTES = 256 * 1024
+        private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+
+        internal fun buildSetupMessage(model: String, targetLanguage: String): String =
+            JSONObject().put("setup", JSONObject()
+                .put("model", "models/$model")
+                .put("inputAudioTranscription", JSONObject())
+                .put("outputAudioTranscription", JSONObject())
+                .put("generationConfig", JSONObject()
+                    .put("responseModalities", JSONArray().put("AUDIO"))
+                    .put("translationConfig", JSONObject()
+                        .put("targetLanguageCode", targetLanguage)
+                        .put("echoTargetLanguage", true))
+                )
+            ).toString()
+
+        internal fun buildAudioMessage(frame: ByteArray): String {
+            require(frame.size == AUDIO_FRAME_BYTES) { "Gemini Live audio frame must be exactly 100 ms" }
+            val audio = JSONObject().put("data", Base64.getEncoder().encodeToString(frame))
+                .put("mimeType", "audio/pcm;rate=16000")
+            return JSONObject().put("realtimeInput", JSONObject().put("audio", audio)).toString()
+        }
+
+        internal fun audioStreamEndMessage(): String =
+            JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString()
+    }
+}
