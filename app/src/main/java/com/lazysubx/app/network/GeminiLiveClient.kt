@@ -1,6 +1,13 @@
 package com.lazysubx.app.network
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -30,6 +37,7 @@ class GeminiLiveClient(
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
     private val setupReady = CompletableDeferred<Unit>()
+    private val timerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val closed = AtomicBoolean(false)
     private val errorDelivered = AtomicBoolean(false)
     private val transcriptLock = Any()
@@ -37,6 +45,8 @@ class GeminiLiveClient(
     private val pendingAudio = ByteArrayOutputStream(AUDIO_FRAME_BYTES * 2)
     private val sourceText = StringBuilder()
     private val translatedText = StringBuilder()
+    private var quietCommitJob: Job? = null
+    private var maxCommitJob: Job? = null
 
     @Volatile private var socket: WebSocket? = null
     @Volatile private var ready = false
@@ -110,24 +120,64 @@ class GeminiLiveClient(
             draftSource = sourceText.toString()
             draftTranslation = translatedText.toString()
         }
-        if (changed) runCatching { onDraft(draftSource, draftTranslation) }
+        if (changed) {
+            runCatching { onDraft(draftSource, draftTranslation) }
+            scheduleCommit(QUIET_COMMIT_MS)
+        }
         if (content.optBoolean("interrupted")) {
-            synchronized(transcriptLock) { sourceText.clear(); translatedText.clear() }
+            synchronized(transcriptLock) {
+                sourceText.clear()
+                translatedText.clear()
+                quietCommitJob?.cancel()
+                maxCommitJob?.cancel()
+                quietCommitJob = null
+                maxCommitJob = null
+            }
             runCatching { onDraft("", "") }
             return
         }
-        if (content.optBoolean("turnComplete")) {
-            val source: String
-            val translated: String
-            synchronized(transcriptLock) {
-                source = sourceText.toString().trim()
-                translated = translatedText.toString().trim()
+        if (content.optBoolean("turnComplete") || content.optBoolean("generationComplete")) {
+            scheduleCommit(TURN_TAIL_COMMIT_MS)
+        }
+    }
+
+    /**
+     * Live Translate is a continuous stream, so a hard turnComplete event is not
+     * guaranteed at every natural subtitle boundary. Commit after transcript
+     * quiet, with a maximum pending duration to prevent unbounded draft growth.
+     */
+    private fun scheduleCommit(quietMs: Long) {
+        synchronized(transcriptLock) {
+            quietCommitJob?.cancel()
+            quietCommitJob = timerScope.launch {
+                delay(quietMs)
+                commitPendingTurn()
+            }
+            if (maxCommitJob?.isActive != true) {
+                maxCommitJob = timerScope.launch {
+                    delay(MAX_PENDING_TURN_MS)
+                    commitPendingTurn()
+                }
+            }
+        }
+    }
+
+    private fun commitPendingTurn() {
+        val pair = synchronized(transcriptLock) {
+            val source = sourceText.toString().trim()
+            val translated = translatedText.toString().trim()
+            if (source.isBlank() || translated.isBlank()) {
+                null
+            } else {
                 sourceText.clear()
                 translatedText.clear()
+                quietCommitJob = null
+                maxCommitJob = null
+                source to translated
             }
-            if (source.isNotBlank() && translated.isNotBlank()) runCatching { onFinal(source, translated) }
-            runCatching { onDraft("", "") }
-        }
+        } ?: return
+        runCatching { onFinal(pair.first, pair.second) }
+        runCatching { onDraft("", "") }
     }
 
     /** Accepts arbitrary PCM and emits only complete 100 ms frames. */
@@ -177,6 +227,7 @@ class GeminiLiveClient(
         ready = false
         socket?.close(1000, "session finished")
         socket = null
+        timerScope.cancel()
         http.connectionPool.evictAll()
         http.dispatcher.executorService.shutdown()
     }
@@ -201,11 +252,22 @@ class GeminiLiveClient(
         const val AUDIO_FRAME_DURATION_MS = 100
         const val AUDIO_FRAME_BYTES = SAMPLE_RATE_HZ * 2 * AUDIO_FRAME_DURATION_MS / 1000
         private const val MAX_OUTBOUND_QUEUE_BYTES = 256 * 1024
+        private const val QUIET_COMMIT_MS = 1_100L
+        private const val TURN_TAIL_COMMIT_MS = 450L
+        private const val MAX_PENDING_TURN_MS = 4_000L
         private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
         internal fun buildSetupMessage(model: String, targetLanguage: String): String =
             JSONObject().put("setup", JSONObject()
                 .put("model", "models/$model")
+                .put("systemInstruction", JSONObject().put(
+                    "parts", JSONArray().put(JSONObject().put("text",
+                        "Translate the incoming Japanese or Chinese speech into natural, concise Thai suitable for live subtitles. " +
+                        "Use the ongoing audio context to resolve omitted subjects, pronouns, references, speaker intent, and tone. " +
+                        "Keep names, numbers, dates, and recurring terms consistent. Preserve the meaning and emotional tone. " +
+                        "Do not summarize, explain, add details, or guess missing content. Translate only into natural Thai."
+                    ))
+                ))
                 .put("inputAudioTranscription", JSONObject())
                 .put("outputAudioTranscription", JSONObject())
                 .put("generationConfig", JSONObject()
