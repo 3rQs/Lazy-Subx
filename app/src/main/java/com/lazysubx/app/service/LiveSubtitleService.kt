@@ -72,7 +72,7 @@ class LiveSubtitleService : Service() {
     private val rotationAudioLock = Any()
     private val rotationAudioQueue = ArrayDeque<ByteArray>()
     private var liveDraftThai: String = ""
-    private val audioQueue = Channel<ByteArray>(capacity = 4)
+    private val audioQueue = Channel<ByteArray>(capacity = 12)
 
     private val flowingThai = StringBuilder()
     private val recentContext = ArrayDeque<String>()
@@ -433,18 +433,9 @@ class LiveSubtitleService : Service() {
 
                     if (hasSpeech && pcm.isNotEmpty()) {
                         hasSpeech = false
-                        if (audioQueue.trySend(pcm).isFailure) {
-                            withContext(Dispatchers.Main.immediate) {
-                                _liveState.value = _liveState.value.copy(
-                                    statusText = "คิว Fun-voice เต็ม ระบบหยุดเพื่อป้องกันการข้ามเสียง"
-                                )
-                                overlay?.updateStatusColor(Color.rgb(239, 68, 68))
-                                overlay?.updateTranscripts("", _liveState.value.statusText)
-                                Toast.makeText(this@LiveSubtitleService, _liveState.value.statusText, Toast.LENGTH_LONG).show()
-                                stopSelf()
-                            }
-                            return@launch
-                        }
+                        // Apply bounded backpressure instead of dropping a chunk and
+                        // terminating the entire subtitle service when ASR is briefly slower.
+                        audioQueue.send(pcm)
                     }
                 }
             }
