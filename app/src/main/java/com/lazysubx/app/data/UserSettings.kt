@@ -41,7 +41,7 @@ data class UserSettings(
     val asrModel: String = "Fun-voice Asr",
     val asrApiKey: String = "",
 
-    // Gemini Live (WebSocket) & Gemini Flash Lite (REST)
+    // Context-aware Gemini text translation (REST)
     val geminiModel: String = "gemini-3.5-flash-lite",
     val geminiApiKey: String = "",
 
