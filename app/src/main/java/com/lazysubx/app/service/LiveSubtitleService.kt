@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,8 +62,12 @@ class LiveSubtitleService : Service() {
     private var captureJob: Job? = null
     private var processingJob: Job? = null
     private var liveConnectJob: Job? = null
+    private var liveRotationJob: Job? = null
     private var liveClient: GeminiLiveClient? = null
     @Volatile private var liveStreamingActive = false
+    @Volatile private var liveRotating = false
+    private val rotationAudioLock = Any()
+    private val rotationAudioQueue = ArrayDeque<ByteArray>()
     private var liveDraftThai: String = ""
     private val audioQueue = Channel<ByteArray>(capacity = 4)
 
@@ -180,30 +185,7 @@ class LiveSubtitleService : Service() {
         val settings = repo.settings.value
         if (settings.geminiLiveEnabled) {
             liveConnectJob?.cancel()
-            val client = GeminiLiveClient(
-                apiKey = settings.geminiApiKey,
-                model = settings.geminiLiveModel,
-                targetLanguage = settings.targetLanguage,
-                onDraft = { source, translated ->
-                    scope.launch(Dispatchers.Main.immediate) { renderLiveDraft(source, translated) }
-                },
-                onFinal = { source, translated ->
-                    scope.launch(Dispatchers.Main.immediate) {
-                        appendFlowingChunk(source, translated, settings.bilingual, settings.sentenceNewLine)
-                    }
-                },
-                onError = { message ->
-                    scope.launch(Dispatchers.Main.immediate) {
-                        _liveState.value = _liveState.value.copy(statusText = message)
-                        overlay?.updateStatusColor(Color.rgb(239, 68, 68))
-                        overlay?.updateTranscripts("", message)
-                        if (liveStreamingActive) {
-                            Toast.makeText(this@LiveSubtitleService, message, Toast.LENGTH_LONG).show()
-                            stopSelf()
-                        }
-                    }
-                }
-            )
+            val client = createGeminiLiveClient(settings)
             liveClient = client
             liveConnectJob = scope.launch(Dispatchers.IO) {
                 try {
@@ -242,7 +224,94 @@ class LiveSubtitleService : Service() {
         }
     }
 
+    private fun createGeminiLiveClient(
+        settings: com.lazysubx.app.data.UserSettings,
+        contextHint: String = ""
+    ): GeminiLiveClient {
+        lateinit var created: GeminiLiveClient
+        created = GeminiLiveClient(
+            apiKey = settings.geminiApiKey,
+            model = settings.geminiLiveModel,
+            targetLanguage = settings.targetLanguage,
+            contextHint = contextHint,
+            onDraft = { source, translated ->
+                scope.launch(Dispatchers.Main.immediate) { renderLiveDraft(source, translated) }
+            },
+            onFinal = { source, translated ->
+                scope.launch(Dispatchers.Main.immediate) {
+                    appendFlowingChunk(source, translated, repo.settings.value.bilingual, repo.settings.value.sentenceNewLine)
+                }
+            },
+            onError = { message ->
+                scope.launch(Dispatchers.Main.immediate) {
+                    if (liveClient !== created) return@launch
+                    _liveState.value = _liveState.value.copy(statusText = message)
+                    overlay?.updateStatusColor(Color.rgb(239, 68, 68))
+                    overlay?.updateTranscripts("", message)
+                    if (liveStreamingActive && !liveRotating) {
+                        Toast.makeText(this@LiveSubtitleService, message, Toast.LENGTH_LONG).show()
+                        stopSelf()
+                    }
+                }
+            },
+            onGoAway = { _ -> requestLiveRotation(repo.settings.value) }
+        )
+        return created
+    }
+
+    private fun requestLiveRotation(settings: com.lazysubx.app.data.UserSettings) {
+        if (liveRotationJob?.isActive == true) return
+        liveRotationJob = scope.launch(Dispatchers.IO) {
+            val previous = liveClient ?: return@launch
+            val contextHint = synchronized(recentContext) {
+                recentContext.toList().takeLast(6).joinToString(" / ")
+            }
+            val replacement = createGeminiLiveClient(settings, contextHint)
+            try {
+                // Prepare the replacement before retiring the current connection.
+                replacement.connect()
+                synchronized(rotationAudioLock) { liveRotating = true }
+                previous.finishInput()
+                // Allow the retiring stream to deliver its final transcript pair.
+                delay(1_350L)
+
+                var flushSucceeded = true
+                synchronized(rotationAudioLock) {
+                    liveClient = replacement
+                    while (rotationAudioQueue.isNotEmpty()) {
+                        if (!replacement.sendAudio(rotationAudioQueue.removeFirst())) {
+                            flushSucceeded = false
+                            break
+                        }
+                    }
+                    liveRotating = false
+                }
+                if (!flushSucceeded) error("ไม่สามารถส่งเสียงต่อหลังเปลี่ยนเซสชัน Gemini Live ได้")
+                previous.close()
+                withContext(Dispatchers.Main.immediate) {
+                    _liveState.value = _liveState.value.copy(statusText = "Gemini Live เชื่อมต่อเซสชันใหม่แล้ว")
+                    overlay?.updateStatusColor(Color.rgb(16, 185, 129))
+                }
+            } catch (error: Exception) {
+                replacement.close()
+                synchronized(rotationAudioLock) {
+                    liveRotating = false
+                    rotationAudioQueue.clear()
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    _liveState.value = _liveState.value.copy(
+                        statusText = "เปลี่ยนเซสชัน Gemini Live ไม่สำเร็จ: ${error.message ?: "กรุณาเริ่มใหม่"}"
+                    )
+                    overlay?.updateStatusColor(Color.rgb(239, 68, 68))
+                    Toast.makeText(this@LiveSubtitleService, _liveState.value.statusText, Toast.LENGTH_LONG).show()
+                    stopSelf()
+                }
+            }
+        }
+    }
+
     private fun startGeminiLiveCapture(record: AudioRecord, client: GeminiLiveClient) {
+        liveClient = client
         record.startRecording()
         captureJob?.cancel()
         captureJob = scope.launch(Dispatchers.IO) {
@@ -257,7 +326,19 @@ class LiveSubtitleService : Service() {
                 var offset = 0
                 while (buffered.size - offset >= GeminiLiveClient.AUDIO_FRAME_BYTES && isActive) {
                     val frame = buffered.copyOfRange(offset, offset + GeminiLiveClient.AUDIO_FRAME_BYTES)
-                    if (!client.sendAudio(frame)) {
+                    val accepted = synchronized(rotationAudioLock) {
+                        if (liveRotating) {
+                            if (rotationAudioQueue.size >= MAX_ROTATION_AUDIO_FRAMES) {
+                                false
+                            } else {
+                                rotationAudioQueue.addLast(frame)
+                                true
+                            }
+                        } else {
+                            liveClient?.sendAudio(frame) ?: false
+                        }
+                    }
+                    if (!accepted) {
                         withContext(Dispatchers.Main.immediate) {
                             _liveState.value = _liveState.value.copy(statusText = "ส่งเสียงไป Gemini Live ไม่ทัน ระบบหยุดเพื่อป้องกันเสียงตกหล่น")
                             overlay?.updateStatusColor(Color.rgb(239, 68, 68))
@@ -402,8 +483,10 @@ class LiveSubtitleService : Service() {
             val textNow: String
             synchronized(flowingThai) {
                 liveDraftThai = ""
-                if (recentContext.size >= 10) recentContext.removeFirst()
-                recentContext.addLast(source)
+                synchronized(recentContext) {
+                    if (recentContext.size >= 10) recentContext.removeFirst()
+                    recentContext.addLast(source)
+                }
 
                 if (flowingThai.isNotEmpty()) appendSentenceBoundary(flowingThai, newLine)
                 flowingThai.append(translated.replace("\n", " ").trim())
@@ -435,7 +518,10 @@ class LiveSubtitleService : Service() {
         captureJob?.cancel()
         processingJob?.cancel()
         liveConnectJob?.cancel()
+        liveRotationJob?.cancel()
         liveStreamingActive = false
+        liveRotating = false
+        synchronized(rotationAudioLock) { rotationAudioQueue.clear() }
         runCatching { liveClient?.finishInput() }
         runCatching { liveClient?.close() }
         liveClient = null
@@ -490,6 +576,7 @@ class LiveSubtitleService : Service() {
         const val ACTION_STOP = "com.lazysubx.STOP"
         const val ACTION_TOGGLE_LOCK = "com.lazysubx.TOGGLE_LOCK"
         const val ACTION_TOGGLE_BUBBLE = "com.lazysubx.TOGGLE_BUBBLE"
+        private const val MAX_ROTATION_AUDIO_FRAMES = 40
 
         private val _liveState = MutableStateFlow(LiveState())
         val liveState: StateFlow<LiveState> = _liveState
