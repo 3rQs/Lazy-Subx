@@ -186,7 +186,7 @@ class LiveSubtitleService : Service() {
 
         audioRecord = record
         val settings = repo.settings.value
-        if (settings.processingMode == ProcessingMode.GEMINI_LIVE) {
+        if (settings.processingMode == ProcessingMode.GEMINI_LIVE || settings.processingMode == ProcessingMode.GEMINI_LIVE_TRANSLATE_PREVIEW) {
             liveConnectJob?.cancel()
             val client = createGeminiLiveClient(settings)
             liveClient = client
@@ -204,7 +204,7 @@ class LiveSubtitleService : Service() {
                     client.close()
                     liveClient = null
                     withContext(Dispatchers.Main.immediate) {
-                        if (settings.processingMode != ProcessingMode.GEMINI_LIVE) {
+                        if (settings.processingMode != ProcessingMode.GEMINI_LIVE && settings.processingMode != ProcessingMode.GEMINI_LIVE_TRANSLATE_PREVIEW) {
                             _liveState.value = _liveState.value.copy(statusText = "Gemini Live ใช้ไม่ได้ กำลังใช้โหมด ASR ที่เลือก")
                             record.startRecording()
                             startChunkedCapture(record)
@@ -455,7 +455,7 @@ class LiveSubtitleService : Service() {
         val transcriptResult = when (settings.processingMode) {
             ProcessingMode.FUNVOICE_GEMINI -> asrClient.transcribe(pcm, settings)
             ProcessingMode.GEMINI_AUDIO_GEMINI -> geminiAudioAsrClient.transcribe(pcm, settings)
-            ProcessingMode.GEMINI_LIVE -> Result.failure(IllegalStateException("Gemini Live ไม่ควรเข้าคิว ASR แบบตัดช่วง"))
+            ProcessingMode.GEMINI_LIVE, ProcessingMode.GEMINI_LIVE_TRANSLATE_PREVIEW -> Result.failure(IllegalStateException("Gemini Live ไม่ควรเข้าคิว ASR แบบตัดช่วง"))
         }
         if (transcriptResult.isFailure) {
             val message = transcriptResult.exceptionOrNull()?.message ?: "ASR เชื่อมต่อไม่ได้"

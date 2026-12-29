@@ -3,7 +3,8 @@ package com.lazysubx.app.data
 enum class ProcessingMode(val displayName: String) {
     FUNVOICE_GEMINI("Fun-voice ASR → Gemini แปล"),
     GEMINI_AUDIO_GEMINI("Gemini Audio ASR → Gemini แปล"),
-    GEMINI_LIVE("Gemini Live แปลสดโดยตรง")
+    GEMINI_LIVE("Gemini Live แปลสดโดยตรง"),
+    GEMINI_LIVE_TRANSLATE_PREVIEW("Gemini 3.5 Live Translate Preview")
 }
 
 enum class TranslationProvider(val displayName: String) {

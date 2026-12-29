@@ -283,6 +283,7 @@ private fun HomeTab(
                         ProcessingMode.FUNVOICE_GEMINI -> "Fun-voice ASR → Gemini แปลไทย"
                         ProcessingMode.GEMINI_AUDIO_GEMINI -> "Gemini Audio ASR → Gemini แปลไทย"
                         ProcessingMode.GEMINI_LIVE -> "Gemini Live Translate · เสียงสด → ไทย"
+                        ProcessingMode.GEMINI_LIVE_TRANSLATE_PREVIEW -> "Gemini 3.5 Live Translate Preview · เสียงสด → ไทย"
                     },
                     fontSize = 12.sp,
                     color = Color(0xFFCBD5E1)
@@ -336,10 +337,11 @@ private fun HomeTab(
                     ProcessingMode.FUNVOICE_GEMINI -> "ถอดเสียงด้วยเซิร์ฟเวอร์ Fun-voice แล้วส่งข้อความให้ Gemini แปล"
                     ProcessingMode.GEMINI_AUDIO_GEMINI -> "ส่งเสียงจากวิดีโอให้ Gemini ถอดข้อความก่อน แล้วใช้ Gemini แปลอีกขั้น"
                     ProcessingMode.GEMINI_LIVE -> "ทดลอง Gemini Live แปลเสียงสดโดยตรง ไม่ผ่าน ASR แยก"
+                    ProcessingMode.GEMINI_LIVE_TRANSLATE_PREVIEW -> "ใช้ gemini-3.5-live-translate-preview แปลเสียงสดเป็นไทยโดยตรง"
                 },
                 color = Color(0xFF94A3B8), fontSize = 12.sp
             )
-            if (settings.processingMode == ProcessingMode.GEMINI_LIVE) {
+            if (settings.processingMode == ProcessingMode.GEMINI_LIVE || settings.processingMode == ProcessingMode.GEMINI_LIVE_TRANSLATE_PREVIEW) {
                 Text("โหมดทดลอง: ต้องใช้โมเดล Live ที่บัญชี/API Key รองรับ หากเชื่อมต่อไม่ได้จะไม่สลับโหมดเงียบ ๆ", color = Color(0xFFFBBF24), fontSize = 12.sp)
             }
         }
