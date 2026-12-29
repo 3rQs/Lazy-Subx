@@ -71,7 +71,7 @@ class SettingsRepository(context: Context) {
         return next
     }
 
-    fun exportSettingsJson(): String {
+    fun exportSettingsJson(includeSecrets: Boolean = false): String {
         val s = _settings.value
         return org.json.JSONObject().apply {
             put("format", "lazy-subx-settings")
@@ -97,15 +97,19 @@ class SettingsRepository(context: Context) {
             put("asrName", s.asrName)
             put("asrEndpoint", s.asrEndpoint)
             put("asrModel", s.asrModel)
-            put("asrApiKey", s.asrApiKey)
             put("geminiModel", s.geminiModel)
-            put("geminiApiKey", s.geminiApiKey)
             put("translationProvider", s.translationProvider.name)
             put("translatorName", s.translatorName)
             put("translatorEndpoint", s.translatorEndpoint)
             put("translatorModel", s.translatorModel)
-            put("translatorApiKey", s.translatorApiKey)
             put("systemPrompt", s.systemPrompt)
+        }.also { json ->
+            // API keys are excluded by default so a normal backup can be shared safely.
+            if (includeSecrets) {
+                json.put("asrApiKey", s.asrApiKey)
+                json.put("geminiApiKey", s.geminiApiKey)
+                json.put("translatorApiKey", s.translatorApiKey)
+            }
         }.toString(2)
     }
 
@@ -114,6 +118,7 @@ class SettingsRepository(context: Context) {
         require(root.optString("format") == "lazy-subx-settings") { "ไฟล์นี้ไม่ใช่ไฟล์สำรองการตั้งค่า Lazy-Subx" }
         require(root.optInt("version", 0) in 1..1) { "ไม่รองรับเวอร์ชันไฟล์ตั้งค่านี้" }
         val defaults = UserSettings()
+        val current = _settings.value
         val imported = defaults.copy(
             overlayX = root.optInt("overlayX", defaults.overlayX),
             overlayY = root.optInt("overlayY", defaults.overlayY),
@@ -136,14 +141,14 @@ class SettingsRepository(context: Context) {
             asrName = root.optString("asrName", defaults.asrName),
             asrEndpoint = root.optString("asrEndpoint", defaults.asrEndpoint),
             asrModel = root.optString("asrModel", defaults.asrModel),
-            asrApiKey = root.optString("asrApiKey", defaults.asrApiKey),
+            asrApiKey = root.optString("asrApiKey", current.asrApiKey),
             geminiModel = root.optString("geminiModel", defaults.geminiModel),
-            geminiApiKey = root.optString("geminiApiKey", defaults.geminiApiKey),
+            geminiApiKey = root.optString("geminiApiKey", current.geminiApiKey),
             translationProvider = runCatching { TranslationProvider.valueOf(root.optString("translationProvider", defaults.translationProvider.name)) }.getOrDefault(defaults.translationProvider),
             translatorName = root.optString("translatorName", defaults.translatorName),
             translatorEndpoint = root.optString("translatorEndpoint", defaults.translatorEndpoint),
             translatorModel = root.optString("translatorModel", defaults.translatorModel),
-            translatorApiKey = root.optString("translatorApiKey", defaults.translatorApiKey),
+            translatorApiKey = root.optString("translatorApiKey", current.translatorApiKey),
             systemPrompt = root.optString("systemPrompt", defaults.systemPrompt)
         )
         save(imported)

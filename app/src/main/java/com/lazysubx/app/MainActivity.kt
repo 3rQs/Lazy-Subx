@@ -595,11 +595,11 @@ private fun SettingsBackupTab(onExport: () -> Unit, onImport: () -> Unit) {
     ) {
         SectionCard("สำรองและกู้คืนการตั้งค่า") {
             Text(
-                "ส่งออกการตั้งค่าทั้งหมดเป็นไฟล์ JSON และนำกลับมาใช้บนอุปกรณ์นี้หรืออุปกรณ์อื่นได้",
+                "ส่งออกการตั้งค่าเป็นไฟล์ JSON เพื่อนำไปใช้บนอุปกรณ์นี้หรืออุปกรณ์อื่นได้",
                 color = Color(0xFFCBD5E1), fontSize = 13.sp
             )
             Text(
-                "หมายเหตุ: ไฟล์สำรองรวม API Key และ Endpoint ที่บันทึกไว้ ควรเก็บไฟล์นี้เป็นส่วนตัว",
+                "หมายเหตุ: เพื่อความปลอดภัย ไฟล์สำรองจะไม่รวม API Key คุณต้องกรอก API Key ใหม่บนอุปกรณ์ปลายทาง",
                 color = Color(0xFFFBBF24), fontSize = 12.sp
             )
             Button(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
