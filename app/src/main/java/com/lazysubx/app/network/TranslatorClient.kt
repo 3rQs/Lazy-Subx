@@ -1,6 +1,5 @@
 package com.lazysubx.app.network
 
-import android.util.Base64
 import com.lazysubx.app.data.TranslationProvider
 import com.lazysubx.app.data.UserSettings
 import okhttp3.MediaType.Companion.toMediaType
@@ -9,7 +8,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -72,48 +70,6 @@ class TranslatorClient {
                     for (i in 0 until parts.length()) {
                         append(parts.optJSONObject(i)?.optString("text").orEmpty())
                     }
-                }
-            }
-            sanitizeSubtitle(out)
-        }
-    }
-
-    fun translateAudioDirectWithGemini(pcm16k: ByteArray, settings: UserSettings, contextLines: List<String>): Result<String> = runCatching {
-        val apiKey = settings.geminiApiKey.trim()
-        require(apiKey.isNotEmpty()) { "ยังไม่ได้ใส่ Gemini API Key" }
-        val model = settings.geminiModel.trim().ifEmpty { "gemini-3.5-flash-lite" }
-        val sysPrompt = settings.systemPrompt.trim().ifEmpty {
-            "แปลเสียงพูดภาษาญี่ปุ่นหรือจีนเป็นภาษาไทยแบบซับไตเติลธรรมชาติ กระชับ ลื่นไหล"
-        }
-        val wavBytes = pcmToWav(pcm16k, 16000)
-        val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
-        val ctx = if (contextLines.isNotEmpty()) "บริบทก่อนหน้า: ${contextLines.takeLast(5).joinToString(" | ")}\n" else ""
-
-        val parts = JSONArray()
-            .put(JSONObject().put("text", "${ctx}แปลเสียงพูดนี้เป็นภาษาไทย:"))
-            .put(JSONObject().put("inlineData", JSONObject().put("mimeType", "audio/wav").put("data", b64)))
-
-        val bodyJson = JSONObject().apply {
-            put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysPrompt))))
-            put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
-            put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 160))
-        }
-
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-        val req = Request.Builder()
-            .url(url)
-            .header("x-goog-api-key", apiKey)
-            .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-
-        val raw = executeWithRetry(req)
-        run {
-            val root = JSONObject(raw)
-            val p = root.optJSONArray("candidates")?.optJSONObject(0)
-                ?.optJSONObject("content")?.optJSONArray("parts")
-            val out = buildString {
-                if (p != null) {
-                    for (i in 0 until p.length()) append(p.optJSONObject(i)?.optString("text").orEmpty())
                 }
             }
             sanitizeSubtitle(out)
