@@ -34,6 +34,7 @@ class SettingsRepository(context: Context) {
             overlayAutoHideMs = prefs.getLong("overlayAutoHideMs", 5_000L),
             playTranslatedAudio = prefs.getBoolean("playTranslatedAudio", false),
             translatedVolume = prefs.getFloat("translatedVolume", 1.0f),
+            geminiFlashTestMode = prefs.getBoolean("geminiFlashTestMode", false),
             sourceLanguage = srcLang,
             targetLanguage = prefs.getString("targetLanguage", "th") ?: "th",
             chunkDurationMs = prefs.getInt("chunkDurationMs", 3_000),
@@ -82,6 +83,7 @@ class SettingsRepository(context: Context) {
             put("overlayAutoHideMs", s.overlayAutoHideMs)
             put("playTranslatedAudio", s.playTranslatedAudio)
             put("translatedVolume", s.translatedVolume.toDouble())
+            put("geminiFlashTestMode", s.geminiFlashTestMode)
             put("sourceLanguage", s.sourceLanguage.name)
             put("targetLanguage", s.targetLanguage)
             put("chunkDurationMs", s.chunkDurationMs)
@@ -118,6 +120,7 @@ class SettingsRepository(context: Context) {
             overlayAutoHideMs = root.optLong("overlayAutoHideMs", defaults.overlayAutoHideMs).coerceIn(0L, 60_000L),
             playTranslatedAudio = root.optBoolean("playTranslatedAudio", defaults.playTranslatedAudio),
             translatedVolume = root.optDouble("translatedVolume", defaults.translatedVolume.toDouble()).toFloat().coerceIn(0f, 1f),
+            geminiFlashTestMode = root.optBoolean("geminiFlashTestMode", defaults.geminiFlashTestMode),
             sourceLanguage = runCatching { SourceLanguageFocus.valueOf(root.optString("sourceLanguage", defaults.sourceLanguage.name)) }.getOrDefault(defaults.sourceLanguage),
             targetLanguage = root.optString("targetLanguage", defaults.targetLanguage).ifBlank { "th" },
             chunkDurationMs = root.optInt("chunkDurationMs", defaults.chunkDurationMs).coerceIn(1000, 10_000),
@@ -153,6 +156,7 @@ class SettingsRepository(context: Context) {
             .putLong("overlayAutoHideMs", s.overlayAutoHideMs)
             .putBoolean("playTranslatedAudio", s.playTranslatedAudio)
             .putFloat("translatedVolume", s.translatedVolume)
+            .putBoolean("geminiFlashTestMode", s.geminiFlashTestMode)
             .putString("sourceLanguage", s.sourceLanguage.name)
             .putString("targetLanguage", s.targetLanguage)
             .putInt("chunkDurationMs", s.chunkDurationMs)
