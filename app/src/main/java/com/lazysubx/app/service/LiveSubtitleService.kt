@@ -64,6 +64,7 @@ class LiveSubtitleService : Service() {
     private val flowingThai = StringBuilder()
     private val flowingSource = StringBuilder()
     private val recentContext = ArrayDeque<String>()
+    private var lastDeltaAtMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -85,6 +86,7 @@ class LiveSubtitleService : Service() {
                     flowingThai.clear()
                     flowingSource.clear()
                     recentContext.clear()
+                    lastDeltaAtMs = 0L
                 }
                 overlay?.updateTranscripts("", "กำลังฟังเสียงสื่อ...")
                 if (repo.settings.value.translationProvider == TranslationProvider.GEMINI) {
@@ -187,6 +189,11 @@ class LiveSubtitleService : Service() {
         }
     }
 
+    private fun isThaiCombiningMark(ch: Char): Boolean {
+        val c = ch.code
+        return c == 0x0E31 || (c in 0x0E34..0x0E3A) || (c in 0x0E47..0x0E4E)
+    }
+
     private fun startGeminiLiveStreaming(record: AudioRecord, initialSettings: com.lazysubx.app.data.UserSettings) {
         val wsClient = GeminiLiveWebSocketClient(
             onStatus = { status, ready ->
@@ -202,10 +209,26 @@ class LiveSubtitleService : Service() {
             },
             onTranslatedDelta = { delta ->
                 val clean = delta.replace("\n", " ")
+                if (clean.isEmpty()) return@GeminiLiveWebSocketClient
+                val now = System.currentTimeMillis()
                 scope.launch(Dispatchers.Main) {
                     val textNow: String
                     val srcNow: String
                     synchronized(flowingThai) {
+                        val gapMs = if (lastDeltaAtMs == 0L) 0L else (now - lastDeltaAtMs)
+                        lastDeltaAtMs = now
+                        val firstChar = clean.firstOrNull()
+                        val canInsertSpace = flowingThai.isNotEmpty() &&
+                            !flowingThai.endsWith(" ") &&
+                            firstChar != null &&
+                            !firstChar.isWhitespace() &&
+                            !isThaiCombiningMark(firstChar)
+                        if (canInsertSpace) {
+                            when {
+                                gapMs >= 650L -> flowingThai.append("  ")
+                                gapMs >= 260L -> flowingThai.append(" ")
+                            }
+                        }
                         flowingThai.append(clean)
                         if (flowingThai.length > 3500) {
                             flowingThai.delete(0, flowingThai.length - 3000)
@@ -228,9 +251,13 @@ class LiveSubtitleService : Service() {
             },
             onTurnComplete = {
                 synchronized(flowingThai) {
-                    if (flowingThai.isNotEmpty() && !flowingThai.endsWith(" ")) {
-                        flowingThai.append(" ")
+                    if (flowingThai.isNotEmpty()) {
+                        while (flowingThai.endsWith(" ")) {
+                            flowingThai.deleteCharAt(flowingThai.length - 1)
+                        }
+                        flowingThai.append("   ")
                     }
+                    lastDeltaAtMs = 0L
                 }
             },
             onAudioOutPcm24k = { pcm24k ->
@@ -244,7 +271,7 @@ class LiveSubtitleService : Service() {
 
         captureJob?.cancel()
         captureJob = scope.launch(Dispatchers.IO) {
-            val readBuf = ByteArray(3200) // 100ms of 16kHz 16-bit mono PCM
+            val readBuf = ByteArray(3200)
             while (isActive) {
                 val read = record.read(readBuf, 0, readBuf.size)
                 if (read > 0) {
@@ -353,7 +380,7 @@ class LiveSubtitleService : Service() {
                 recentContext.addLast(translated)
 
                 if (flowingThai.isNotEmpty() && !flowingThai.endsWith(" ")) {
-                    flowingThai.append(" ")
+                    flowingThai.append("  ")
                 }
                 flowingThai.append(translated.replace("\n", " ").trim())
                 if (flowingThai.length > 3500) {
