@@ -143,8 +143,8 @@ class TranslatorClient {
         }
     }
 
-    fun testConnection(settings: UserSettings): Result<String> {
-        return when (settings.translationProvider) {
+    suspend fun testConnection(settings: UserSettings): Result<String> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        when (settings.translationProvider) {
             TranslationProvider.GOOGLE_DIRECT -> translateWithGoogleDirect("こんにちは", settings)
                 .map { "Google Direct พร้อมใช้งาน ($it)" }
             else -> translateTextWithGemini("こんにちは", settings, emptyList())
