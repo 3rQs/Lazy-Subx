@@ -33,6 +33,24 @@ class GeminiLiveClientTest {
         assertTrue(instruction.contains("คงชื่อเฉพาะและใช้ภาษาไทยธรรมชาติ"))
     }
 
+    @Test fun cumulativeTranscriptSnapshotsAreMergedWithoutDuplicatingText() {
+        val transcript = LiveTranscriptAccumulator()
+        assertTrue(transcript.append("Hello"))
+        assertTrue(transcript.append("Hello world"))
+        assertEquals("Hello world", transcript.value)
+        assertTrue(!transcript.append("Hello world"))
+        transcript.checkpoint()
+        assertTrue(transcript.append("Hello world again"))
+        assertEquals(" again", transcript.value)
+    }
+
+    @Test fun repeatedSpeechDeltasAreNotMistakenForCumulativeSnapshots() {
+        val transcript = LiveTranscriptAccumulator()
+        transcript.append("Hello")
+        transcript.append("Hello")
+        assertEquals("HelloHello", transcript.value)
+    }
+
     @Test fun audioFramesUseExactPcm16kMonoProtocol() {
         val frame = ByteArray(GeminiLiveClient.AUDIO_FRAME_BYTES) { (it % 127).toByte() }
         val audio = JSONObject(GeminiLiveClient.buildAudioMessage(frame)).getJSONObject("realtimeInput").getJSONObject("audio")
