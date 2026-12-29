@@ -1,5 +1,11 @@
 package com.lazysubx.app.data
 
+enum class ProcessingMode(val displayName: String) {
+    FUNVOICE_GEMINI("Fun-voice ASR → Gemini แปล"),
+    GEMINI_AUDIO_GEMINI("Gemini Audio ASR → Gemini แปล"),
+    GEMINI_LIVE("Gemini Live แปลสดโดยตรง")
+}
+
 enum class TranslationProvider(val displayName: String) {
     GEMINI("Gemini Context-Aware (ASR + Translation)"),
     GEMINI_CHUNK("Gemini 3.5 Flash Lite (ตัดช่วง)"),
@@ -30,7 +36,8 @@ data class UserSettings(
     val translatedVolume: Float = 1.0f,
     val geminiFlashTestMode: Boolean = false,
     val geminiLiveEnabled: Boolean = false,
-    val geminiLiveModel: String = "gemini-4-live-translate",
+    val processingMode: ProcessingMode = ProcessingMode.FUNVOICE_GEMINI,
+    val geminiLiveModel: String = "gemini-3.5-live-translate-preview",
 
     val sourceLanguage: SourceLanguageFocus = SourceLanguageFocus.AUTO,
     val targetLanguage: String = "th",

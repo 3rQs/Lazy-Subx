@@ -21,6 +21,7 @@ import android.os.IBinder
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.lazysubx.app.MainActivity
+import com.lazysubx.app.data.ProcessingMode
 import com.lazysubx.app.data.SettingsRepository
 import com.lazysubx.app.network.AsrClient
 import com.lazysubx.app.network.GeminiLiveClient
@@ -54,6 +55,7 @@ class LiveSubtitleService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var repo: SettingsRepository
     private val asrClient = AsrClient()
+    private val geminiAudioAsrClient = GeminiAudioAsrClient()
     private val translatorClient = TranslatorClient()
 
     private var overlay: SubtitleOverlayController? = null
@@ -183,7 +185,7 @@ class LiveSubtitleService : Service() {
 
         audioRecord = record
         val settings = repo.settings.value
-        if (settings.geminiLiveEnabled) {
+        if (settings.processingMode == ProcessingMode.GEMINI_LIVE) {
             liveConnectJob?.cancel()
             val client = createGeminiLiveClient(settings)
             liveClient = client
@@ -201,8 +203,8 @@ class LiveSubtitleService : Service() {
                     client.close()
                     liveClient = null
                     withContext(Dispatchers.Main.immediate) {
-                        if (settings.asrEndpoint.isNotBlank()) {
-                            _liveState.value = _liveState.value.copy(statusText = "Gemini Live ใช้ไม่ได้ กำลังสลับไป Fun-voice + Gemini")
+                        if (settings.processingMode != ProcessingMode.GEMINI_LIVE) {
+                            _liveState.value = _liveState.value.copy(statusText = "Gemini Live ใช้ไม่ได้ กำลังใช้โหมด ASR ที่เลือก")
                             record.startRecording()
                             startChunkedCapture(record)
                         } else {
@@ -449,7 +451,11 @@ class LiveSubtitleService : Service() {
         val settings = repo.settings.value
         val context = synchronized(recentContext) { recentContext.toList() }
 
-        val transcriptResult = asrClient.transcribe(pcm, settings)
+        val transcriptResult = when (settings.processingMode) {
+            ProcessingMode.FUNVOICE_GEMINI -> asrClient.transcribe(pcm, settings)
+            ProcessingMode.GEMINI_AUDIO_GEMINI -> geminiAudioAsrClient.transcribe(pcm, settings)
+            ProcessingMode.GEMINI_LIVE -> Result.failure(IllegalStateException("Gemini Live ไม่ควรเข้าคิว ASR แบบตัดช่วง"))
+        }
         if (transcriptResult.isFailure) {
             val message = transcriptResult.exceptionOrNull()?.message ?: "ASR เชื่อมต่อไม่ได้"
             withContext(Dispatchers.Main.immediate) {

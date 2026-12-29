@@ -16,6 +16,10 @@ class SettingsRepository(context: Context) {
             TranslationProvider.valueOf(prefs.getString("translationProvider", TranslationProvider.GEMINI.name)!!)
         }.getOrDefault(TranslationProvider.GEMINI)
 
+        val processingMode = runCatching {
+            ProcessingMode.valueOf(prefs.getString("processingMode", ProcessingMode.FUNVOICE_GEMINI.name)!!)
+        }.getOrDefault(ProcessingMode.FUNVOICE_GEMINI)
+
         val srcLang = runCatching {
             SourceLanguageFocus.valueOf(prefs.getString("sourceLanguage", SourceLanguageFocus.AUTO.name)!!)
         }.getOrDefault(SourceLanguageFocus.AUTO)
@@ -38,7 +42,8 @@ class SettingsRepository(context: Context) {
             // Gemini 4 Live Translate requires Vertex AI OAuth + a project-scoped backend token broker.
             // Do not enable the API-key-only WebSocket path; it cannot authenticate to this model.
             geminiLiveEnabled = false,
-            geminiLiveModel = prefs.getString("geminiLiveModel", "gemini-4-live-translate") ?: "gemini-4-live-translate",
+            processingMode = processingMode,
+            geminiLiveModel = prefs.getString("geminiLiveModel", "gemini-3.5-live-translate-preview") ?: "gemini-3.5-live-translate-preview",
             sourceLanguage = srcLang,
             targetLanguage = prefs.getString("targetLanguage", "th") ?: "th",
             chunkDurationMs = prefs.getInt("chunkDurationMs", 3_000),
@@ -89,6 +94,7 @@ class SettingsRepository(context: Context) {
             put("translatedVolume", s.translatedVolume.toDouble())
             put("geminiFlashTestMode", s.geminiFlashTestMode)
             put("geminiLiveEnabled", s.geminiLiveEnabled)
+            put("processingMode", s.processingMode.name)
             put("geminiLiveModel", s.geminiLiveModel)
             put("sourceLanguage", s.sourceLanguage.name)
             put("targetLanguage", s.targetLanguage)
@@ -133,6 +139,7 @@ class SettingsRepository(context: Context) {
             translatedVolume = root.optDouble("translatedVolume", defaults.translatedVolume.toDouble()).toFloat().coerceIn(0f, 1f),
             geminiFlashTestMode = root.optBoolean("geminiFlashTestMode", defaults.geminiFlashTestMode),
             geminiLiveEnabled = false,
+            processingMode = runCatching { ProcessingMode.valueOf(root.optString("processingMode", defaults.processingMode.name)) }.getOrDefault(defaults.processingMode),
             geminiLiveModel = root.optString("geminiLiveModel", defaults.geminiLiveModel).ifBlank { defaults.geminiLiveModel },
             sourceLanguage = runCatching { SourceLanguageFocus.valueOf(root.optString("sourceLanguage", defaults.sourceLanguage.name)) }.getOrDefault(defaults.sourceLanguage),
             targetLanguage = root.optString("targetLanguage", defaults.targetLanguage).ifBlank { "th" },
@@ -171,6 +178,7 @@ class SettingsRepository(context: Context) {
             .putFloat("translatedVolume", s.translatedVolume)
             .putBoolean("geminiFlashTestMode", s.geminiFlashTestMode)
             .putBoolean("geminiLiveEnabled", s.geminiLiveEnabled)
+            .putString("processingMode", s.processingMode.name)
             .putString("geminiLiveModel", s.geminiLiveModel)
             .putString("sourceLanguage", s.sourceLanguage.name)
             .putString("targetLanguage", s.targetLanguage)

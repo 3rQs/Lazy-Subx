@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.lazysubx.app.data.SettingsRepository
+import com.lazysubx.app.data.ProcessingMode
 import com.lazysubx.app.data.SourceLanguageFocus
 import com.lazysubx.app.data.TranslationProvider
 import com.lazysubx.app.data.UserSettings
@@ -278,8 +279,11 @@ private fun HomeTab(
                     color = Color.White
                 )
                 Text(
-                    if (settings.geminiLiveEnabled) "Gemini Live Translate · เสียงสด → ไทย"
-                    else "Fun-voice ASR → Gemini Text Translation",
+                    when (settings.processingMode) {
+                        ProcessingMode.FUNVOICE_GEMINI -> "Fun-voice ASR → Gemini แปลไทย"
+                        ProcessingMode.GEMINI_AUDIO_GEMINI -> "Gemini Audio ASR → Gemini แปลไทย"
+                        ProcessingMode.GEMINI_LIVE -> "Gemini Live Translate · เสียงสด → ไทย"
+                    },
                     fontSize = 12.sp,
                     color = Color(0xFFCBD5E1)
                 )
@@ -318,17 +322,26 @@ private fun HomeTab(
             }
         }
 
-        SectionCard("ระบบถอดเสียงและแปลภาษา") {
+        SectionCard("ระบบถอดเสียงและแปลภาษา · เลือกโหมดทดสอบ") {
+            ProcessingMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = settings.processingMode == mode,
+                    onClick = { repo.update { it.copy(processingMode = mode) } },
+                    label = { Text(mode.displayName) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             Text(
-                if (settings.geminiLiveEnabled) "โหมดหลัก: Gemini Live แปลเสียงญี่ปุ่น/จีนเป็นไทยโดยตรง"
-                else "โหมดสำรอง: Fun-voice ASR → Gemini ${settings.geminiModel}",
-                color = Color.White, fontSize = 14.sp
-            )
-            Text(
-                if (settings.geminiLiveEnabled) "ไม่ต้องรอถอดเสียงเป็นไฟล์ทีละ 3 วินาที และใช้บริบทจาก Live session ต่อเนื่อง"
-                else "แยกถอดเสียงและแปลข้อความ เหมาะสำหรับกรณีที่ Gemini Live ใช้งานไม่ได้",
+                when (settings.processingMode) {
+                    ProcessingMode.FUNVOICE_GEMINI -> "ถอดเสียงด้วยเซิร์ฟเวอร์ Fun-voice แล้วส่งข้อความให้ Gemini แปล"
+                    ProcessingMode.GEMINI_AUDIO_GEMINI -> "ส่งเสียงจากวิดีโอให้ Gemini ถอดข้อความก่อน แล้วใช้ Gemini แปลอีกขั้น"
+                    ProcessingMode.GEMINI_LIVE -> "ทดลอง Gemini Live แปลเสียงสดโดยตรง ไม่ผ่าน ASR แยก"
+                },
                 color = Color(0xFF94A3B8), fontSize = 12.sp
             )
+            if (settings.processingMode == ProcessingMode.GEMINI_LIVE) {
+                Text("โหมดทดลอง: ต้องใช้โมเดล Live ที่บัญชี/API Key รองรับ หากเชื่อมต่อไม่ได้จะไม่สลับโหมดเงียบ ๆ", color = Color(0xFFFBBF24), fontSize = 12.sp)
+            }
         }
 
         SectionCard("คำแปลล่าสุด") {
@@ -378,19 +391,19 @@ private fun ApiAndPromptTab(
         // ---- Gemini Card (Primary) ----
         SectionCard("#Gemini · ระบบแปลสด") {
             Text(
-                "โหมดหลัก: Fun-voice ASR → Gemini แปลไทย",
+                "เลือกโหมดถอดเสียงและแปลได้จากหน้าแรก",
                 color = Color.White,
                 fontSize = 14.sp
             )
             Text(
-                "Gemini 4 Live Translate ต้องใช้ Google Cloud Vertex AI OAuth และ project/location token broker ไม่ใช่ Gemini API Key อย่างเดียว จึงปิดเส้นทาง Live ที่ยังยืนยันตัวตนไม่ถูกต้องไว้ก่อน เพื่อไม่ให้แอปเชื่อมต่อแล้วล้มเหลว",
+                "Gemini Audio ASR ใช้ Gemini API Key เดียวกับตัวแปล ส่วน Gemini Live เป็นโหมดทดลองและขึ้นกับสิทธิ์โมเดล Live ของ API Key",
                 color = Color(0xFFFBBF24),
                 fontSize = 12.sp
             )
             OutlinedTextField(
                 value = geminiModel,
                 onValueChange = { geminiModel = it },
-                label = { Text("Text translation fallback model (gemini-3.5-flash-lite)") },
+                label = { Text("Text translation model (gemini-3.5-flash-lite)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
