@@ -40,7 +40,6 @@ import com.lazysubx.app.data.SourceLanguageFocus
 import com.lazysubx.app.data.TranslationProvider
 import com.lazysubx.app.data.UserSettings
 import com.lazysubx.app.network.AsrClient
-import com.lazysubx.app.network.GeminiLiveWebSocketClient
 import com.lazysubx.app.network.TestResult
 import com.lazysubx.app.network.TranslatorClient
 import com.lazysubx.app.service.LiveSubtitleService
@@ -318,7 +317,6 @@ private fun ApiAndPromptTab(
 ) {
     val scope = rememberCoroutineScope()
 
-    var geminiLiveModel by remember(settings.geminiLiveModel) { mutableStateOf(settings.geminiLiveModel) }
     var geminiModel by remember(settings.geminiModel) { mutableStateOf(settings.geminiModel) }
     var geminiApiKey by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
     var showGeminiKey by remember { mutableStateOf(false) }
@@ -351,13 +349,6 @@ private fun ApiAndPromptTab(
     ) {
         // ---- Gemini Card (Primary) ----
         SectionCard("#Gemini · สตรีมสดแบบ Mimi (ค่าหลัก)") {
-            OutlinedTextField(
-                value = geminiLiveModel,
-                onValueChange = { geminiLiveModel = it },
-                label = { Text("Gemini Live Model (เช่น gemini-4-live-translate)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
             OutlinedTextField(
                 value = geminiModel,
                 onValueChange = { geminiModel = it },
@@ -393,7 +384,6 @@ private fun ApiAndPromptTab(
                     onClick = {
                         repo.update {
                             it.copy(
-                                geminiLiveModel = geminiLiveModel.trim(),
                                 geminiModel = geminiModel.trim(),
                                 geminiApiKey = geminiApiKey.trim(),
                                 systemPrompt = prompt.trim()
@@ -409,7 +399,6 @@ private fun ApiAndPromptTab(
                     onClick = {
                         geminiTesting = true
                         val draft = settings.copy(
-                            geminiLiveModel = geminiLiveModel.trim(),
                                 geminiModel = geminiModel.trim(),
                             geminiApiKey = geminiApiKey.trim(),
                             systemPrompt = prompt.trim()
@@ -427,10 +416,10 @@ private fun ApiAndPromptTab(
         }
 
         // ---- ASR Card ----
-        SectionCard("#ASR · ถอดเสียง (Sensvoice)") {
+        SectionCard("#ASR · Fun-voice Asr") {
             OutlinedTextField(value = asrName, onValueChange = { asrName = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = asrEndpoint, onValueChange = { asrEndpoint = it }, label = { Text("Endpoint") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = asrModel, onValueChange = { asrModel = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = asrEndpoint, onValueChange = { asrEndpoint = it }, label = { Text("Private server endpoint (OpenAI-compatible)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = asrModel, onValueChange = { asrModel = it }, label = { Text("ASR model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = asrApiKey, onValueChange = { asrApiKey = it }, label = { Text("API Key (ถ้ามี)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {

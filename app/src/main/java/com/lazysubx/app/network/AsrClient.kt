@@ -27,6 +27,7 @@ class AsrClient {
     suspend fun transcribe(pcm16kMono: ByteArray, settings: UserSettings): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
+                require(settings.asrEndpoint.isNotBlank()) { "กรุณากำหนด Fun-voice Asr endpoint ของเซิร์ฟเวอร์ส่วนตัว" }
                 val wavBytes = pcmToWav(pcm16kMono, sampleRate = 16_000, channels = 1)
                 val bodyBuilder = MultipartBody.Builder()
                     .setType(MultipartBody.FORM)
@@ -35,7 +36,7 @@ class AsrClient {
                         "audio.wav",
                         wavBytes.toRequestBody("audio/wav".toMediaType())
                     )
-                    .addFormDataPart("model", settings.asrModel.ifBlank { "Sensvoice" })
+                    .addFormDataPart("model", settings.asrModel.ifBlank { "Fun-voice Asr" })
                     .addFormDataPart("response_format", "json")
 
                 if (settings.sourceLanguage != SourceLanguageFocus.AUTO) {

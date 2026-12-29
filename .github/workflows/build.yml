@@ -2,7 +2,7 @@ name: Build Lazy-Subx APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, chatgpt ]
   workflow_dispatch:
 
 jobs:

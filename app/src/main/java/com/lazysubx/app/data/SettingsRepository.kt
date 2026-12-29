@@ -20,6 +20,9 @@ class SettingsRepository(context: Context) {
             SourceLanguageFocus.valueOf(prefs.getString("sourceLanguage", SourceLanguageFocus.AUTO.name)!!)
         }.getOrDefault(SourceLanguageFocus.AUTO)
 
+        val storedAsrEndpoint = prefs.getString("asrEndpoint", "") ?: ""
+        val asrEndpoint = if (storedAsrEndpoint.contains("54-66-213-155.sslip.io", ignoreCase = true)) "" else storedAsrEndpoint
+
         return UserSettings(
             overlayX = prefs.getInt("overlayX", -1),
             overlayY = prefs.getInt("overlayY", -1),
@@ -36,12 +39,10 @@ class SettingsRepository(context: Context) {
             targetLanguage = prefs.getString("targetLanguage", "th") ?: "th",
             chunkDurationMs = prefs.getInt("chunkDurationMs", 3_000),
             vadThreshold = prefs.getFloat("vadThreshold", 0.012f),
-            asrName = prefs.getString("asrName", "Sensvoice") ?: "Sensvoice",
-            asrEndpoint = prefs.getString("asrEndpoint", "https://54-66-213-155.sslip.io/v1/audio/transcriptions")
-                ?: "https://54-66-213-155.sslip.io/v1/audio/transcriptions",
-            asrModel = prefs.getString("asrModel", "Sensvoice") ?: "Sensvoice",
+            asrName = prefs.getString("asrName", "Fun-voice Asr")?.takeIf { it.isNotBlank() && !it.contains("voice", ignoreCase = true) } ?: "Fun-voice Asr",
+            asrEndpoint = asrEndpoint,
+            asrModel = prefs.getString("asrModel", "Fun-voice Asr")?.takeIf { it.isNotBlank() && !it.contains("voice", ignoreCase = true) } ?: "Fun-voice Asr",
             asrApiKey = prefs.getString("asrApiKey", "") ?: "",
-            geminiLiveModel = prefs.getString("geminiLiveModel", "gemini-4-live-translate") ?: "gemini-4-live-translate",
             geminiModel = prefs.getString("geminiModel", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite",
             geminiApiKey = prefs.getString("geminiApiKey", "") ?: "",
             translationProvider = provider,
@@ -85,7 +86,6 @@ class SettingsRepository(context: Context) {
             .putString("asrEndpoint", s.asrEndpoint)
             .putString("asrModel", s.asrModel)
             .putString("asrApiKey", s.asrApiKey)
-            .putString("geminiLiveModel", s.geminiLiveModel)
             .putString("geminiModel", s.geminiModel)
             .putString("geminiApiKey", s.geminiApiKey)
             .putString("translationProvider", s.translationProvider.name)

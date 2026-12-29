@@ -1,7 +1,7 @@
 package com.lazysubx.app.data
 
 enum class TranslationProvider(val displayName: String) {
-    GEMINI("Gemini Live สตรีมสด (แบบ Mimi ⭐)"),
+    GEMINI("Gemini Context-Aware (ASR + Translation)"),
     GEMINI_CHUNK("Gemini 3.5 Flash Lite (ตัดช่วง)"),
     GEMINI_TEXT("Sensvoice + Gemini 3.5"),
     GOOGLE_DIRECT("Google แปลตรง"),
@@ -35,14 +35,13 @@ data class UserSettings(
     val chunkDurationMs: Int = 3_000,
     val vadThreshold: Float = 0.012f,
 
-    // ASR (Sensvoice)
-    val asrName: String = "Sensvoice",
-    val asrEndpoint: String = "https://54-66-213-155.sslip.io/v1/audio/transcriptions",
-    val asrModel: String = "Sensvoice",
+    // ASR (Fun-voice Asr)
+    val asrName: String = "Fun-voice Asr",
+    val asrEndpoint: String = "",
+    val asrModel: String = "Fun-voice Asr",
     val asrApiKey: String = "",
 
     // Gemini Live (WebSocket) & Gemini Flash Lite (REST)
-    val geminiLiveModel: String = "gemini-4-live-translate",
     val geminiModel: String = "gemini-3.5-flash-lite",
     val geminiApiKey: String = "",
 

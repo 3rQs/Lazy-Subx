@@ -10,6 +10,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -61,11 +62,8 @@ class TranslatorClient {
             .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                error("HTTP ${resp.code}: ${raw.take(120)}")
-            }
+        val raw = executeWithRetry(req)
+        run {
             val root = JSONObject(raw)
             val cand = root.optJSONArray("candidates")?.optJSONObject(0)
             val parts = cand?.optJSONObject("content")?.optJSONArray("parts")
@@ -108,9 +106,8 @@ class TranslatorClient {
             .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) error("HTTP ${resp.code}: ${raw.take(120)}")
+        val raw = executeWithRetry(req)
+        run {
             val root = JSONObject(raw)
             val p = root.optJSONArray("candidates")?.optJSONObject(0)
                 ?.optJSONObject("content")?.optJSONArray("parts")
@@ -150,6 +147,29 @@ class TranslatorClient {
             else -> translateTextWithGemini("こんにちは", settings, emptyList())
                 .map { "Gemini (${settings.geminiModel}) พร้อมใช้งาน ($it)" }
         }
+    }
+
+    private fun executeWithRetry(request: Request): String {
+        for (attempt in 0..2) {
+            try {
+                client.newCall(request).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (response.isSuccessful) return raw
+                    val retryable = response.code == 429 || response.code in 500..599
+                    val message = "HTTP ${response.code}: ${raw.take(160)}"
+                    if (!retryable || attempt == 2) error(message)
+                    val retryAfterMs = response.header("Retry-After")?.toLongOrNull()?.times(1000L)
+                    Thread.sleep((retryAfterMs ?: (500L shl attempt)).coerceIn(500L, 8_000L))
+                }
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw interrupted
+            } catch (io: IOException) {
+                if (attempt == 2) throw io
+                Thread.sleep(500L shl attempt)
+            }
+        }
+        error("Gemini request failed after retries")
     }
 
     private fun pcmToWav(pcm: ByteArray, sampleRate: Int): ByteArray {
