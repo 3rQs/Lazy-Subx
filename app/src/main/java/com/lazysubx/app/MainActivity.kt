@@ -413,7 +413,7 @@ private fun ApiAndPromptTab(
             OutlinedTextField(
                 value = geminiLiveModel,
                 onValueChange = { geminiLiveModel = it },
-                label = { Text("Gemini Live model (gemini-4-live)") },
+                label = { Text("Gemini Live model (gemini-4-live-translate)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )

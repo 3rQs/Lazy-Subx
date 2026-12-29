@@ -38,7 +38,7 @@ data class UserSettings(
     val geminiFlashTestMode: Boolean = false,
     val geminiLiveEnabled: Boolean = false,
     val processingMode: ProcessingMode = ProcessingMode.FUNVOICE_GEMINI,
-    val geminiLiveModel: String = "gemini-4-live",
+    val geminiLiveModel: String = "gemini-4-live-translate",
     val geminiLiveTranslatePreviewModel: String = "gemini-3.5-live-translate-preview",
 
     val sourceLanguage: SourceLanguageFocus = SourceLanguageFocus.AUTO,

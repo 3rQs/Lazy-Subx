@@ -29,7 +29,7 @@ class SettingsRepository(context: Context) {
         val savedLiveModel = prefs.getString("geminiLiveModel", null)
         val liveModel = savedLiveModel
             ?.takeIf { it.isNotBlank() && it != "gemini-3.5-live-translate-preview" }
-            ?: "gemini-4-live"
+            ?: "gemini-4-live-translate"
         val liveTranslatePreviewModel = prefs.getString(
             "geminiLiveTranslatePreviewModel",
             if (savedLiveModel == "gemini-3.5-live-translate-preview") savedLiveModel else "gemini-3.5-live-translate-preview"
@@ -48,8 +48,7 @@ class SettingsRepository(context: Context) {
             playTranslatedAudio = prefs.getBoolean("playTranslatedAudio", false),
             translatedVolume = prefs.getFloat("translatedVolume", 1.0f),
             geminiFlashTestMode = prefs.getBoolean("geminiFlashTestMode", false),
-            // Gemini 4 Live Translate requires Vertex AI OAuth + a project-scoped backend token broker.
-            // Do not enable the API-key-only WebSocket path; it cannot authenticate to this model.
+            // Live mode is selected explicitly; the legacy boolean remains disabled for compatibility.
             geminiLiveEnabled = false,
             processingMode = processingMode,
             geminiLiveModel = liveModel,

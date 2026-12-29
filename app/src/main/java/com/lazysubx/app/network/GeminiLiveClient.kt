@@ -254,7 +254,7 @@ class GeminiLiveClient(
     }
 
     companion object {
-        const val DEFAULT_MODEL = "gemini-3.5-live-translate-preview"
+        const val DEFAULT_MODEL = "gemini-4-live-translate"
         const val SAMPLE_RATE_HZ = 16_000
         const val AUDIO_FRAME_DURATION_MS = 100
         const val AUDIO_FRAME_BYTES = SAMPLE_RATE_HZ * 2 * AUDIO_FRAME_DURATION_MS / 1000
