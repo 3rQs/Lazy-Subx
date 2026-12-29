@@ -27,6 +27,7 @@ class GeminiLiveClient(
     private val model: String = DEFAULT_MODEL,
     private val targetLanguage: String = "th",
     private val contextHint: String = "",
+    private val customTranslationGuidance: String = "",
     private val onDraft: (source: String, translated: String) -> Unit = { _, _ -> },
     private val onFinal: (source: String, translated: String) -> Unit = { _, _ -> },
     private val onError: (message: String) -> Unit = {},
@@ -61,7 +62,7 @@ class GeminiLiveClient(
 
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (!webSocket.send(buildSetupMessage(model, targetLanguage, contextHint))) {
+                if (!webSocket.send(buildSetupMessage(model, targetLanguage, contextHint, customTranslationGuidance))) {
                     reportFailure("ส่งคำสั่งเริ่ม Gemini Live ไม่สำเร็จ")
                 }
             }
@@ -264,11 +265,16 @@ class GeminiLiveClient(
         private const val MAX_PENDING_TURN_MS = 4_000L
         private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
-        internal fun buildSetupMessage(model: String, targetLanguage: String, contextHint: String = ""): String =
+        internal fun buildSetupMessage(
+            model: String,
+            targetLanguage: String,
+            contextHint: String = "",
+            customTranslationGuidance: String = ""
+        ): String =
             JSONObject().put("setup", JSONObject()
                 .put("model", "models/$model")
                 .put("systemInstruction", JSONObject().put(
-                    "parts", JSONArray().put(JSONObject().put("text", buildSystemInstruction(contextHint)))
+                    "parts", JSONArray().put(JSONObject().put("text", buildSystemInstruction(contextHint, customTranslationGuidance)))
                 ))
                 .put("inputAudioTranscription", JSONObject())
                 .put("outputAudioTranscription", JSONObject())
@@ -280,12 +286,16 @@ class GeminiLiveClient(
                 )
             ).toString()
 
-        private fun buildSystemInstruction(contextHint: String): String {
+        private fun buildSystemInstruction(contextHint: String, customTranslationGuidance: String): String {
             val instruction = StringBuilder()
                 .append("Translate incoming Japanese or Chinese speech into natural, concise Thai suitable for live subtitles. ")
                 .append("Use the ongoing audio context to resolve omitted subjects, pronouns, references, speaker intent, and tone. ")
                 .append("Keep names, numbers, dates, and recurring terms consistent. Preserve meaning and emotional tone. ")
-                .append("Do not summarize, explain, add details, or guess missing content. Translate only into natural Thai.")
+                .append("Do not summarize, explain, add details, or guess missing content. Translate only into natural Thai. ")
+            val guidance = customTranslationGuidance.trim().take(1_000)
+            if (guidance.isNotBlank()) {
+                instruction.append("Additional translation guidance: ").append(guidance).append(" ")
+            }
             val context = contextHint.trim().takeLast(1_200)
             if (context.isNotBlank()) {
                 instruction.append(" Previous conversation context for reference only; do not translate it again: ")
