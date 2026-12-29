@@ -281,11 +281,8 @@ class LiveSubtitleService : Service() {
 
     override fun onDestroy() {
         captureJob?.cancel()
-        liveWsClient?.close()
         runCatching { audioRecord?.stop() }
         runCatching { audioRecord?.release() }
-        runCatching { audioTrack?.stop() }
-        runCatching { audioTrack?.release() }
         runCatching { mediaProjection?.stop() }
         overlay?.hide()
         _liveState.value = LiveState(isRunning = false, statusText = "หยุดทำงานแล้ว")
