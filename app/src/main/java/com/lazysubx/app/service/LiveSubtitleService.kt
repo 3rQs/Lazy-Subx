@@ -25,6 +25,7 @@ import com.lazysubx.app.data.ProcessingMode
 import com.lazysubx.app.data.SettingsRepository
 import com.lazysubx.app.network.AsrClient
 import com.lazysubx.app.network.GeminiLiveClient
+import com.lazysubx.app.network.GeminiAudioAsrClient
 import com.lazysubx.app.network.TranslatorClient
 import com.lazysubx.app.overlay.SubtitleOverlayController
 import kotlinx.coroutines.CoroutineScope
