@@ -20,8 +20,7 @@ class SettingsRepository(context: Context) {
             SourceLanguageFocus.valueOf(prefs.getString("sourceLanguage", SourceLanguageFocus.AUTO.name)!!)
         }.getOrDefault(SourceLanguageFocus.AUTO)
 
-        val storedAsrEndpoint = prefs.getString("asrEndpoint", "") ?: ""
-        val asrEndpoint = if (storedAsrEndpoint.contains("54-66-213-155.sslip.io", ignoreCase = true)) "" else storedAsrEndpoint
+        val asrEndpoint = prefs.getString("asrEndpoint", "") ?: ""
 
         return UserSettings(
             overlayX = prefs.getInt("overlayX", -1),
@@ -41,7 +40,9 @@ class SettingsRepository(context: Context) {
             vadThreshold = prefs.getFloat("vadThreshold", 0.012f),
             asrName = prefs.getString("asrName", "Fun-voice Asr")?.takeIf { it.isNotBlank() && !it.equals("sens" + "voice", ignoreCase = true) } ?: "Fun-voice Asr",
             asrEndpoint = asrEndpoint,
-            asrModel = prefs.getString("asrModel", "Fun-voice Asr")?.takeIf { it.isNotBlank() && !it.contains("voice", ignoreCase = true) } ?: "Fun-voice Asr",
+            asrModel = prefs.getString("asrModel", null)
+                ?.takeIf { it.isNotBlank() && !it.equals("Fun-voice Asr", ignoreCase = true) }
+                ?: "funasr-nano",
             asrApiKey = prefs.getString("asrApiKey", "") ?: "",
             geminiModel = prefs.getString("geminiModel", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite",
             geminiApiKey = prefs.getString("geminiApiKey", "") ?: "",
