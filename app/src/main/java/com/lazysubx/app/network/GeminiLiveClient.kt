@@ -61,7 +61,7 @@ class GeminiLiveClient(
 
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (!webSocket.send(buildSetupMessage(model, targetLanguage))) {
+                if (!webSocket.send(buildSetupMessage(model, targetLanguage, contextHint))) {
                     reportFailure("ส่งคำสั่งเริ่ม Gemini Live ไม่สำเร็จ")
                 }
             }
