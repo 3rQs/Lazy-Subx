@@ -38,7 +38,7 @@ data class UserSettings(
     // ASR (Fun-voice Asr)
     val asrName: String = "Fun-voice Asr",
     val asrEndpoint: String = "",
-    val asrModel: String = "Fun-voice Asr",
+    val asrModel: String = "funasr-nano",
     val asrApiKey: String = "",
 
     // Context-aware Gemini text translation (REST)
