@@ -36,7 +36,7 @@ class AsrClient {
                         "audio.wav",
                         wavBytes.toRequestBody("audio/wav".toMediaType())
                     )
-                    .addFormDataPart("model", settings.asrModel.ifBlank { "Fun-voice Asr" })
+                    .addFormDataPart("model", settings.asrModel.ifBlank { "funasr-nano" })
                     .addFormDataPart("response_format", "json")
 
                 if (settings.sourceLanguage != SourceLanguageFocus.AUTO) {
