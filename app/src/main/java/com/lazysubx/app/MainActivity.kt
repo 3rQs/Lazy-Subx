@@ -415,7 +415,7 @@ private fun ApiAndPromptTab(
                             systemPrompt = prompt.trim()
                         )
                         scope.launch {
-                            geminiTestResult = GeminiLiveWebSocketClient.testLiveHandshake(draft)
+                            geminiTestResult = translatorClient.testConnection(draft).fold(onSuccess = { com.lazysubx.app.network.TestResult(true, it) }, onFailure = { com.lazysubx.app.network.TestResult(false, it.message ?: "เชื่อมต่อไม่สำเร็จ") })
                             geminiTesting = false
                         }
                     },
@@ -519,7 +519,7 @@ private fun ApiAndPromptTab(
                             systemPrompt = prompt.trim()
                         )
                         scope.launch {
-                            trTestResult = translatorClient.testConnection(draft)
+                            trTestResult = translatorClient.testConnection(draft).fold(onSuccess = { com.lazysubx.app.network.TestResult(true, it) }, onFailure = { com.lazysubx.app.network.TestResult(false, it.message ?: "เชื่อมต่อไม่สำเร็จ") })
                             trTesting = false
                         }
                     },
