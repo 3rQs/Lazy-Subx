@@ -193,10 +193,15 @@ class LiveSubtitleService : Service() {
         processingJob = scope.launch(Dispatchers.IO) {
             for (pcm in audioQueue) {
                 if (!isActive) break
-                runCatching { processAudioChunk(pcm) }
-                    .onFailure { error -> withContext(Dispatchers.Main.immediate) {
-                        _liveState.value = _liveState.value.copy(statusText = "ประมวลผลเสียงไม่สำเร็จ: ${error.message ?: "unknown"}")
-                    } }
+                try {
+                    processAudioChunk(pcm)
+                } catch (error: Exception) {
+                    withContext(Dispatchers.Main.immediate) {
+                        _liveState.value = _liveState.value.copy(
+                            statusText = "ประมวลผลเสียงไม่สำเร็จ: ${error.message ?: "unknown"}"
+                        )
+                    }
+                }
             }
         }
         captureJob = scope.launch(Dispatchers.IO) {
