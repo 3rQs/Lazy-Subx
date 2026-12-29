@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -151,6 +153,27 @@ fun LazySubxApp(
     val settings by repo.settings.collectAsState()
     val liveState by LiveSubtitleService.liveState.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    val exportSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                it.write(repo.exportSettingsJson())
+            } ?: error("ไม่สามารถเขียนไฟล์ได้")
+            Toast.makeText(context, "ส่งออกการตั้งค่าเรียบร้อย", Toast.LENGTH_SHORT).show()
+        }.onFailure { Toast.makeText(context, "ส่งออกไม่สำเร็จ: ${it.message}", Toast.LENGTH_LONG).show() }
+    }
+    val importSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) runCatching {
+            val json = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: error("ไม่สามารถอ่านไฟล์ได้")
+            repo.importSettingsJson(json)
+            Toast.makeText(context, "นำเข้าการตั้งค่าเรียบร้อย", Toast.LENGTH_SHORT).show()
+        }.onFailure { Toast.makeText(context, "นำเข้าไม่สำเร็จ: ${it.message}", Toast.LENGTH_LONG).show() }
+    }
 
     Scaffold(
         containerColor = BgDark,
@@ -194,6 +217,12 @@ fun LazySubxApp(
                     icon = { Icon(Icons.Rounded.Layers, null) },
                     label = { Text("หน้าต่างลอย") }
                 )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Rounded.SettingsBackupRestore, null) },
+                    label = { Text("สำรองตั้งค่า") }
+                )
             }
         }
     ) { padding ->
@@ -202,6 +231,10 @@ fun LazySubxApp(
                 0 -> HomeTab(settings, liveState, repo, onStartLive, onStopLive, onToggleLock, onToggleBubble)
                 1 -> ApiAndPromptTab(settings, repo, asrClient, translatorClient)
                 2 -> OverlaySettingsTab(settings, repo)
+                3 -> SettingsBackupTab(
+                    onExport = { exportSettingsLauncher.launch("lazy-subx-settings.json") },
+                    onImport = { importSettingsLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
+                )
             }
         }
     }
@@ -590,6 +623,36 @@ private fun OverlaySettingsTab(settings: UserSettings, repo: SettingsRepository)
                 valueRange = 1500f..6000f,
                 steps = 8
             )
+        }
+    }
+}
+
+
+@Composable
+private fun SettingsBackupTab(onExport: () -> Unit, onImport: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SectionCard("สำรองและกู้คืนการตั้งค่า") {
+            Text(
+                "ส่งออกการตั้งค่าทั้งหมดเป็นไฟล์ JSON และนำกลับมาใช้บนอุปกรณ์นี้หรืออุปกรณ์อื่นได้",
+                color = Color(0xFFCBD5E1), fontSize = 13.sp
+            )
+            Text(
+                "หมายเหตุ: ไฟล์สำรองรวม API Key และ Endpoint ที่บันทึกไว้ ควรเก็บไฟล์นี้เป็นส่วนตัว",
+                color = Color(0xFFFBBF24), fontSize = 12.sp
+            )
+            Button(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.FileUpload, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Export Settings")
+            }
+            OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.FileDownload, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Import Settings")
+            }
         }
     }
 }
