@@ -200,10 +200,8 @@ class LiveSubtitleService : Service() {
         if (newLine) {
             if (!sb.endsWith("\n")) sb.append("\n")
         } else {
-            if (!sb.endsWith("·") && !sb.endsWith("\n")) {
-                sb.append(" · ")
-            } else if (sb.endsWith("·")) {
-                sb.append(" ")
+            if (!sb.endsWith("\n")) {
+                sb.append("  ")
             }
         }
     }
@@ -246,8 +244,8 @@ class LiveSubtitleService : Service() {
                             }
                         }
                         flowingThai.append(clean)
-                        if (flowingThai.length > 3500) {
-                            flowingThai.delete(0, flowingThai.length - 3000)
+                        if (flowingThai.length > 1200) {
+                            flowingThai.delete(0, flowingThai.length - 1000)
                         }
                         textNow = flowingThai.toString().trim()
                         srcNow = if (settings.bilingual) flowingSource.toString().trim() else ""
@@ -339,7 +337,7 @@ class LiveSubtitleService : Service() {
 
                 val rms = computeRms(readBuf, read)
                 val settings = repo.settings.value
-                if (rms >= settings.vadThreshold) {
+                if (rms >= minOf(settings.vadThreshold, 0.0015f)) {
                     hasSpeech = true
                 }
                 chunkOut.write(readBuf, 0, read)
@@ -365,6 +363,16 @@ class LiveSubtitleService : Service() {
             val ctx = synchronized(recentContext) { recentContext.toList() }
 
             val asrRes = asrClient.transcribe(pcm, settings)
+            if (asrRes.isFailure) {
+                val err = asrRes.exceptionOrNull()?.message ?: "ASR เชื่อมต่อไม่ได้"
+                scope.launch(Dispatchers.Main) {
+                    overlay?.updateStatusColor(Color.rgb(239, 68, 68))
+                    _liveState.value = _liveState.value.copy(statusText = "ASR ผิดพลาด: $err")
+                    if (flowingThai.isEmpty()) overlay?.updateTranscripts("", "[ASR: $err]")
+                }
+                return@launch
+            }
+            scope.launch(Dispatchers.Main) { overlay?.updateStatusColor(Color.rgb(16, 185, 129)) }
             val cleanTranscript = TranslatorClient.sanitizeSubtitle(asrRes.getOrNull().orEmpty())
             if (cleanTranscript.isBlank()) return@launch
 
@@ -387,8 +395,8 @@ class LiveSubtitleService : Service() {
                     appendSentenceBoundary(flowingThai, newLine)
                 }
                 flowingThai.append(translated.replace("\n", " ").trim())
-                if (flowingThai.length > 3500) {
-                    flowingThai.delete(0, flowingThai.length - 3000)
+                if (flowingThai.length > 1200) {
+                    flowingThai.delete(0, flowingThai.length - 1000)
                 }
                 textNow = flowingThai.toString()
             }
