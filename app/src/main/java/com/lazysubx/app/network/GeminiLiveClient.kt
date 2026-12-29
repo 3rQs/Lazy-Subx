@@ -26,9 +26,11 @@ class GeminiLiveClient(
     private val apiKey: String,
     private val model: String = DEFAULT_MODEL,
     private val targetLanguage: String = "th",
+    private val contextHint: String = "",
     private val onDraft: (source: String, translated: String) -> Unit = { _, _ -> },
     private val onFinal: (source: String, translated: String) -> Unit = { _, _ -> },
     private val onError: (message: String) -> Unit = {},
+    private val onGoAway: (timeLeftMs: Long) -> Unit = {},
 ) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -105,7 +107,10 @@ class GeminiLiveClient(
             return
         }
         if (root.has("goAway")) {
-            reportFailure("Gemini Live แจ้งให้ปิดเซสชัน กรุณาเริ่มใหม่")
+            val rawTimeLeft = root.optJSONObject("goAway")?.optString("timeLeft").orEmpty()
+            val seconds = Regex("^([0-9]+(?:\\.[0-9]+)?)s$").find(rawTimeLeft)
+                ?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+            runCatching { onGoAway(((seconds ?: 0.0) * 1000.0).toLong()) }
             return
         }
         val content = root.optJSONObject("serverContent") ?: return
@@ -171,6 +176,8 @@ class GeminiLiveClient(
             } else {
                 sourceText.clear()
                 translatedText.clear()
+                quietCommitJob?.cancel()
+                maxCommitJob?.cancel()
                 quietCommitJob = null
                 maxCommitJob = null
                 source to translated
@@ -257,16 +264,11 @@ class GeminiLiveClient(
         private const val MAX_PENDING_TURN_MS = 4_000L
         private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
-        internal fun buildSetupMessage(model: String, targetLanguage: String): String =
+        internal fun buildSetupMessage(model: String, targetLanguage: String, contextHint: String = ""): String =
             JSONObject().put("setup", JSONObject()
                 .put("model", "models/$model")
                 .put("systemInstruction", JSONObject().put(
-                    "parts", JSONArray().put(JSONObject().put("text",
-                        "Translate the incoming Japanese or Chinese speech into natural, concise Thai suitable for live subtitles. " +
-                        "Use the ongoing audio context to resolve omitted subjects, pronouns, references, speaker intent, and tone. " +
-                        "Keep names, numbers, dates, and recurring terms consistent. Preserve the meaning and emotional tone. " +
-                        "Do not summarize, explain, add details, or guess missing content. Translate only into natural Thai."
-                    ))
+                    "parts", JSONArray().put(JSONObject().put("text", buildSystemInstruction(contextHint)))
                 ))
                 .put("inputAudioTranscription", JSONObject())
                 .put("outputAudioTranscription", JSONObject())
@@ -277,6 +279,20 @@ class GeminiLiveClient(
                         .put("echoTargetLanguage", true))
                 )
             ).toString()
+
+        private fun buildSystemInstruction(contextHint: String): String {
+            val instruction = StringBuilder()
+                .append("Translate incoming Japanese or Chinese speech into natural, concise Thai suitable for live subtitles. ")
+                .append("Use the ongoing audio context to resolve omitted subjects, pronouns, references, speaker intent, and tone. ")
+                .append("Keep names, numbers, dates, and recurring terms consistent. Preserve meaning and emotional tone. ")
+                .append("Do not summarize, explain, add details, or guess missing content. Translate only into natural Thai.")
+            val context = contextHint.trim().takeLast(1_200)
+            if (context.isNotBlank()) {
+                instruction.append(" Previous conversation context for reference only; do not translate it again: ")
+                    .append(context)
+            }
+            return instruction.toString()
+        }
 
         internal fun buildAudioMessage(frame: ByteArray): String {
             require(frame.size == AUDIO_FRAME_BYTES) { "Gemini Live audio frame must be exactly 100 ms" }
