@@ -176,6 +176,16 @@ class LiveSubtitleService : Service() {
         startChunkedCapture(record)
     }
 
+    private fun appendSentenceBoundary(sb: StringBuilder, newLine: Boolean) {
+        if (sb.isEmpty()) return
+        while (sb.endsWith(" ")) sb.deleteCharAt(sb.length - 1)
+        if (newLine) {
+            if (!sb.endsWith("\n")) sb.append("\n")
+        } else if (!sb.endsWith("\n")) {
+            sb.append("  ")
+        }
+    }
+
     private fun startChunkedCapture(record: AudioRecord) {
         overlay?.updateStatusColor(Color.rgb(16, 185, 129))
         captureJob?.cancel()
