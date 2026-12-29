@@ -23,6 +23,7 @@ data class UserSettings(
     val overlayHeightDp: Int = 128,
     val fontSizeSp: Float = 18f,
     val backgroundAlpha: Float = 0.78f,
+    val sentenceNewLine: Boolean = false,
     val bilingual: Boolean = false,
     val overlayAutoHideMs: Long = 5_000L,
     val playTranslatedAudio: Boolean = false,

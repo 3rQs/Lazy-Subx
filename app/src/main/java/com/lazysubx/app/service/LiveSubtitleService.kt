@@ -88,7 +88,7 @@ class LiveSubtitleService : Service() {
                     recentContext.clear()
                     lastDeltaAtMs = 0L
                 }
-                overlay?.updateTranscripts("", "กำลังฟังเสียงสื่อ...")
+                overlay?.updateTranscripts("", "กำลังเชื่อมต่อใหม่และฟังเสียงสื่อ...")
                 if (repo.settings.value.translationProvider == TranslationProvider.GEMINI) {
                     liveWsClient?.connect(repo.settings.value)
                 }
@@ -194,6 +194,20 @@ class LiveSubtitleService : Service() {
         return c == 0x0E31 || (c in 0x0E34..0x0E3A) || (c in 0x0E47..0x0E4E)
     }
 
+    private fun appendSentenceBoundary(sb: StringBuilder, newLine: Boolean) {
+        if (sb.isEmpty()) return
+        while (sb.endsWith(" ")) sb.deleteCharAt(sb.length - 1)
+        if (newLine) {
+            if (!sb.endsWith("\n")) sb.append("\n")
+        } else {
+            if (!sb.endsWith("·") && !sb.endsWith("\n")) {
+                sb.append(" · ")
+            } else if (sb.endsWith("·")) {
+                sb.append(" ")
+            }
+        }
+    }
+
     private fun startGeminiLiveStreaming(record: AudioRecord, initialSettings: com.lazysubx.app.data.UserSettings) {
         val wsClient = GeminiLiveWebSocketClient(
             onStatus = { status, ready ->
@@ -212,20 +226,22 @@ class LiveSubtitleService : Service() {
                 if (clean.isEmpty()) return@GeminiLiveWebSocketClient
                 val now = System.currentTimeMillis()
                 scope.launch(Dispatchers.Main) {
+                    val settings = repo.settings.value
                     val textNow: String
                     val srcNow: String
                     synchronized(flowingThai) {
                         val gapMs = if (lastDeltaAtMs == 0L) 0L else (now - lastDeltaAtMs)
                         lastDeltaAtMs = now
                         val firstChar = clean.firstOrNull()
-                        val canInsertSpace = flowingThai.isNotEmpty() &&
+                        val canInsert = flowingThai.isNotEmpty() &&
                             !flowingThai.endsWith(" ") &&
+                            !flowingThai.endsWith("\n") &&
                             firstChar != null &&
                             !firstChar.isWhitespace() &&
                             !isThaiCombiningMark(firstChar)
-                        if (canInsertSpace) {
+                        if (canInsert) {
                             when {
-                                gapMs >= 650L -> flowingThai.append("  ")
+                                gapMs >= 750L -> appendSentenceBoundary(flowingThai, settings.sentenceNewLine)
                                 gapMs >= 260L -> flowingThai.append(" ")
                             }
                         }
@@ -234,7 +250,7 @@ class LiveSubtitleService : Service() {
                             flowingThai.delete(0, flowingThai.length - 3000)
                         }
                         textNow = flowingThai.toString().trim()
-                        srcNow = if (repo.settings.value.bilingual) flowingSource.toString().trim() else ""
+                        srcNow = if (settings.bilingual) flowingSource.toString().trim() else ""
                     }
                     overlay?.updateTranscripts(srcNow, textNow)
                     _liveState.value = _liveState.value.copy(lastTranslated = textNow.takeLast(160))
@@ -250,13 +266,9 @@ class LiveSubtitleService : Service() {
                 }
             },
             onTurnComplete = {
+                val newLine = repo.settings.value.sentenceNewLine
                 synchronized(flowingThai) {
-                    if (flowingThai.isNotEmpty()) {
-                        while (flowingThai.endsWith(" ")) {
-                            flowingThai.deleteCharAt(flowingThai.length - 1)
-                        }
-                        flowingThai.append("   ")
-                    }
+                    appendSentenceBoundary(flowingThai, newLine)
                     lastDeltaAtMs = 0L
                 }
             },
@@ -352,14 +364,6 @@ class LiveSubtitleService : Service() {
             val settings = repo.settings.value
             val ctx = synchronized(recentContext) { recentContext.toList() }
 
-            if (settings.translationProvider == TranslationProvider.GEMINI_CHUNK) {
-                val transRes = translatorClient.translateAudioDirectWithGemini(pcm, settings, ctx)
-                val translated = transRes.getOrElse { "[Gemini Error: ${it.message}]" }
-                if (translated.isBlank()) return@launch
-                appendFlowingChunk("", translated, settings.bilingual)
-                return@launch
-            }
-
             val asrRes = asrClient.transcribe(pcm, settings)
             val cleanTranscript = TranslatorClient.sanitizeSubtitle(asrRes.getOrNull().orEmpty())
             if (cleanTranscript.isBlank()) return@launch
@@ -368,19 +372,19 @@ class LiveSubtitleService : Service() {
             val translated = transRes.getOrElse { "[แปลไม่สำเร็จ: ${it.message}]" }
             if (translated.isBlank()) return@launch
 
-            appendFlowingChunk(cleanTranscript, translated, settings.bilingual)
+            appendFlowingChunk(cleanTranscript, translated, settings.bilingual, settings.sentenceNewLine)
         }
     }
 
-    private fun appendFlowingChunk(source: String, translated: String, bilingual: Boolean) {
+    private fun appendFlowingChunk(source: String, translated: String, bilingual: Boolean, newLine: Boolean) {
         scope.launch(Dispatchers.Main) {
             val textNow: String
             synchronized(flowingThai) {
                 if (recentContext.size >= 10) recentContext.removeFirst()
                 recentContext.addLast(translated)
 
-                if (flowingThai.isNotEmpty() && !flowingThai.endsWith(" ")) {
-                    flowingThai.append("  ")
+                if (flowingThai.isNotEmpty()) {
+                    appendSentenceBoundary(flowingThai, newLine)
                 }
                 flowingThai.append(translated.replace("\n", " ").trim())
                 if (flowingThai.length > 3500) {

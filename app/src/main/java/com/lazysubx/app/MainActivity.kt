@@ -287,7 +287,7 @@ private fun HomeTab(
 
         SectionCard("เลือกโหมดการแปลด่วน") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                TranslationProvider.entries.forEach { provider ->
+                TranslationProvider.entries.filter { it.name != "NVIDIA_NIM" }.forEach { provider ->
                     FilterChip(
                         selected = settings.translationProvider == provider,
                         onClick = { repo.update { it.copy(translationProvider = provider) } },

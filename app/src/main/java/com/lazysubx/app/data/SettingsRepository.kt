@@ -27,7 +27,8 @@ class SettingsRepository(context: Context) {
             overlayHeightDp = prefs.getInt("overlayHeightDp", 128),
             fontSizeSp = prefs.getFloat("fontSizeSp", 18f),
             backgroundAlpha = prefs.getFloat("backgroundAlpha", 0.78f),
-            bilingual = prefs.getBoolean("bilingual", false),
+            bilingual = sentenceNewLine = prefs.getBoolean("sentence_new_line", false),
+        bilingual = prefs.getBoolean("bilingual", false),
             overlayAutoHideMs = prefs.getLong("overlayAutoHideMs", 5_000L),
             playTranslatedAudio = prefs.getBoolean("playTranslatedAudio", false),
             translatedVolume = prefs.getFloat("translatedVolume", 1.0f),
@@ -71,7 +72,8 @@ class SettingsRepository(context: Context) {
             .putInt("overlayHeightDp", s.overlayHeightDp)
             .putFloat("fontSizeSp", s.fontSizeSp)
             .putFloat("backgroundAlpha", s.backgroundAlpha)
-            .putBoolean("bilingual", s.bilingual)
+            .putBoolean("sentence_new_line", s.sentenceNewLine)
+            putBoolean("bilingual", s.bilingual)
             .putLong("overlayAutoHideMs", s.overlayAutoHideMs)
             .putBoolean("playTranslatedAudio", s.playTranslatedAudio)
             .putFloat("translatedVolume", s.translatedVolume)
