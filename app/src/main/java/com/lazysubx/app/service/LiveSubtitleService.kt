@@ -235,7 +235,7 @@ class LiveSubtitleService : Service() {
             synchronized(translatedHistory) {
                 if (translatedHistory.size >= 40) translatedHistory.removeFirst()
                 translatedHistory.addLast(translated)
-                outputFlow = translatedHistory.joinToString("\n")
+                outputFlow = translatedHistory.joinToString(" ")
 
                 if (source.isNotBlank()) {
                     if (sourceHistory.size >= 40) sourceHistory.removeFirst()
