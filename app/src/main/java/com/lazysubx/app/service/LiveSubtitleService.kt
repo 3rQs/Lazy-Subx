@@ -234,7 +234,10 @@ class LiveSubtitleService : Service() {
         lateinit var created: GeminiLiveClient
         created = GeminiLiveClient(
             apiKey = settings.geminiApiKey,
-            model = settings.geminiLiveModel,
+            model = when (settings.processingMode) {
+                ProcessingMode.GEMINI_LIVE_TRANSLATE_PREVIEW -> settings.geminiLiveTranslatePreviewModel
+                else -> settings.geminiLiveModel
+            },
             targetLanguage = settings.targetLanguage,
             contextHint = contextHint,
             onDraft = { source, translated ->

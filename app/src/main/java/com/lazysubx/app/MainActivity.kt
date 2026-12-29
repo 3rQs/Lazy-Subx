@@ -368,6 +368,7 @@ private fun ApiAndPromptTab(
 
     var geminiModel by remember(settings.geminiModel) { mutableStateOf(settings.geminiModel) }
     var geminiLiveModel by remember(settings.geminiLiveModel) { mutableStateOf(settings.geminiLiveModel) }
+    var geminiLiveTranslatePreviewModel by remember(settings.geminiLiveTranslatePreviewModel) { mutableStateOf(settings.geminiLiveTranslatePreviewModel) }
     var geminiApiKey by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
     var showGeminiKey by remember { mutableStateOf(false) }
     var geminiTesting by remember { mutableStateOf(false) }
@@ -410,6 +411,20 @@ private fun ApiAndPromptTab(
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
+                value = geminiLiveModel,
+                onValueChange = { geminiLiveModel = it },
+                label = { Text("Gemini Live model (gemini-4-live)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = geminiLiveTranslatePreviewModel,
+                onValueChange = { geminiLiveTranslatePreviewModel = it },
+                label = { Text("Gemini Live Translate Preview model") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
                 value = geminiApiKey,
                 onValueChange = { geminiApiKey = it },
                 label = { Text("Gemini API Key (AIza...)") },
@@ -439,6 +454,7 @@ private fun ApiAndPromptTab(
                             it.copy(
                                 geminiModel = geminiModel.trim(),
                                 geminiLiveModel = geminiLiveModel.trim(),
+                                geminiLiveTranslatePreviewModel = geminiLiveTranslatePreviewModel.trim(),
                                 geminiLiveEnabled = false,
                                 geminiApiKey = geminiApiKey.trim(),
                                 systemPrompt = prompt.trim()

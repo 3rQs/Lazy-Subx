@@ -25,6 +25,15 @@ class SettingsRepository(context: Context) {
         }.getOrDefault(SourceLanguageFocus.AUTO)
 
         val asrEndpoint = prefs.getString("asrEndpoint", "") ?: ""
+        // Migrate the Preview model out of the old shared Live setting.
+        val savedLiveModel = prefs.getString("geminiLiveModel", null)
+        val liveModel = savedLiveModel
+            ?.takeIf { it.isNotBlank() && it != "gemini-3.5-live-translate-preview" }
+            ?: "gemini-4-live"
+        val liveTranslatePreviewModel = prefs.getString(
+            "geminiLiveTranslatePreviewModel",
+            if (savedLiveModel == "gemini-3.5-live-translate-preview") savedLiveModel else "gemini-3.5-live-translate-preview"
+        ) ?: "gemini-3.5-live-translate-preview"
 
         return UserSettings(
             overlayX = prefs.getInt("overlayX", -1),
@@ -43,7 +52,8 @@ class SettingsRepository(context: Context) {
             // Do not enable the API-key-only WebSocket path; it cannot authenticate to this model.
             geminiLiveEnabled = false,
             processingMode = processingMode,
-            geminiLiveModel = prefs.getString("geminiLiveModel", "gemini-3.5-live-translate-preview") ?: "gemini-3.5-live-translate-preview",
+            geminiLiveModel = liveModel,
+            geminiLiveTranslatePreviewModel = liveTranslatePreviewModel,
             sourceLanguage = srcLang,
             targetLanguage = prefs.getString("targetLanguage", "th") ?: "th",
             chunkDurationMs = prefs.getInt("chunkDurationMs", 3_000),
@@ -96,6 +106,7 @@ class SettingsRepository(context: Context) {
             put("geminiLiveEnabled", s.geminiLiveEnabled)
             put("processingMode", s.processingMode.name)
             put("geminiLiveModel", s.geminiLiveModel)
+            put("geminiLiveTranslatePreviewModel", s.geminiLiveTranslatePreviewModel)
             put("sourceLanguage", s.sourceLanguage.name)
             put("targetLanguage", s.targetLanguage)
             put("chunkDurationMs", s.chunkDurationMs)
@@ -140,7 +151,13 @@ class SettingsRepository(context: Context) {
             geminiFlashTestMode = root.optBoolean("geminiFlashTestMode", defaults.geminiFlashTestMode),
             geminiLiveEnabled = false,
             processingMode = runCatching { ProcessingMode.valueOf(root.optString("processingMode", defaults.processingMode.name)) }.getOrDefault(defaults.processingMode),
-            geminiLiveModel = root.optString("geminiLiveModel", defaults.geminiLiveModel).ifBlank { defaults.geminiLiveModel },
+            geminiLiveModel = root.optString("geminiLiveModel", defaults.geminiLiveModel)
+                .takeIf { it.isNotBlank() && it != "gemini-3.5-live-translate-preview" } ?: defaults.geminiLiveModel,
+            geminiLiveTranslatePreviewModel = root.optString(
+                "geminiLiveTranslatePreviewModel",
+                root.optString("geminiLiveModel", defaults.geminiLiveTranslatePreviewModel)
+                    .takeIf { it == "gemini-3.5-live-translate-preview" } ?: defaults.geminiLiveTranslatePreviewModel
+            ).ifBlank { defaults.geminiLiveTranslatePreviewModel },
             sourceLanguage = runCatching { SourceLanguageFocus.valueOf(root.optString("sourceLanguage", defaults.sourceLanguage.name)) }.getOrDefault(defaults.sourceLanguage),
             targetLanguage = root.optString("targetLanguage", defaults.targetLanguage).ifBlank { "th" },
             chunkDurationMs = root.optInt("chunkDurationMs", defaults.chunkDurationMs).coerceIn(1000, 10_000),
@@ -180,6 +197,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("geminiLiveEnabled", s.geminiLiveEnabled)
             .putString("processingMode", s.processingMode.name)
             .putString("geminiLiveModel", s.geminiLiveModel)
+            .putString("geminiLiveTranslatePreviewModel", s.geminiLiveTranslatePreviewModel)
             .putString("sourceLanguage", s.sourceLanguage.name)
             .putString("targetLanguage", s.targetLanguage)
             .putInt("chunkDurationMs", s.chunkDurationMs)
