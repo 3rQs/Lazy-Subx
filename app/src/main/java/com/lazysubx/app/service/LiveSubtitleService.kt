@@ -14,6 +14,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.AudioTrack
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -23,6 +24,7 @@ import com.lazysubx.app.MainActivity
 import com.lazysubx.app.data.SettingsRepository
 import com.lazysubx.app.data.TranslationProvider
 import com.lazysubx.app.network.AsrClient
+import com.lazysubx.app.network.GeminiLiveWebSocketClient
 import com.lazysubx.app.network.TranslatorClient
 import com.lazysubx.app.overlay.SubtitleOverlayController
 import kotlinx.coroutines.CoroutineScope
@@ -55,10 +57,13 @@ class LiveSubtitleService : Service() {
     private var overlay: SubtitleOverlayController? = null
     private var mediaProjection: MediaProjection? = null
     private var audioRecord: AudioRecord? = null
+    private var audioTrack: AudioTrack? = null
+    private var liveWsClient: GeminiLiveWebSocketClient? = null
     private var captureJob: Job? = null
 
-    private val sourceHistory = ArrayDeque<String>()
-    private val translatedHistory = ArrayDeque<String>()
+    private val flowingThai = StringBuilder()
+    private val flowingSource = StringBuilder()
+    private val recentContext = ArrayDeque<String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -72,12 +77,19 @@ class LiveSubtitleService : Service() {
             onSettingsChanged = { transform ->
                 val updated = repo.update(transform)
                 overlay?.updateSettings(updated)
+                audioTrack?.setVolume(updated.translatedVolume)
             },
             onCloseRequested = { stopSelf() },
             onRestartRequested = {
-                sourceHistory.clear()
-                translatedHistory.clear()
+                synchronized(flowingThai) {
+                    flowingThai.clear()
+                    flowingSource.clear()
+                    recentContext.clear()
+                }
                 overlay?.updateTranscripts("", "กำลังฟังเสียงสื่อ...")
+                if (repo.settings.value.translationProvider == TranslationProvider.GEMINI) {
+                    liveWsClient?.connect(repo.settings.value)
+                }
             },
             onRestartAppRequested = { stopSelf() },
             onLockStateChanged = { locked ->
@@ -125,8 +137,8 @@ class LiveSubtitleService : Service() {
         }
 
         overlay?.show(repo.settings.value)
-        overlay?.updateTranscripts("", "กำลังรอเสียงจากสื่อ...")
-        overlay?.updateStatusColor(Color.rgb(16, 185, 129))
+        overlay?.updateTranscripts("", "กำลังเชื่อมต่อและรอเสียงสื่อ...")
+        overlay?.updateStatusColor(Color.rgb(56, 189, 248))
 
         startMediaCapture(resultCode, data)
         _liveState.value = _liveState.value.copy(isRunning = true, statusText = "กำลังแปลซับสด")
@@ -167,6 +179,114 @@ class LiveSubtitleService : Service() {
         audioRecord = record
         record.startRecording()
 
+        val settings = repo.settings.value
+        if (settings.translationProvider == TranslationProvider.GEMINI) {
+            startGeminiLiveStreaming(record, settings)
+        } else {
+            startChunkedCapture(record)
+        }
+    }
+
+    private fun startGeminiLiveStreaming(record: AudioRecord, initialSettings: com.lazysubx.app.data.UserSettings) {
+        val wsClient = GeminiLiveWebSocketClient(
+            onStatus = { status, ready ->
+                scope.launch(Dispatchers.Main) {
+                    overlay?.updateStatusColor(if (ready) Color.rgb(16, 185, 129) else Color.rgb(245, 158, 11))
+                    _liveState.value = _liveState.value.copy(statusText = status)
+                    if (!ready && flowingThai.isEmpty()) {
+                        overlay?.updateTranscripts("", status)
+                    } else if (ready && flowingThai.isEmpty()) {
+                        overlay?.updateTranscripts("", "พร้อมแปลสดแล้ว กำลังฟังเสียงสื่อ...")
+                    }
+                }
+            },
+            onTranslatedDelta = { delta ->
+                val clean = delta.replace("\n", " ")
+                scope.launch(Dispatchers.Main) {
+                    val textNow: String
+                    val srcNow: String
+                    synchronized(flowingThai) {
+                        flowingThai.append(clean)
+                        if (flowingThai.length > 3500) {
+                            flowingThai.delete(0, flowingThai.length - 3000)
+                        }
+                        textNow = flowingThai.toString().trim()
+                        srcNow = if (repo.settings.value.bilingual) flowingSource.toString().trim() else ""
+                    }
+                    overlay?.updateTranscripts(srcNow, textNow)
+                    _liveState.value = _liveState.value.copy(lastTranslated = textNow.takeLast(160))
+                }
+            },
+            onSourceDelta = { delta ->
+                val clean = delta.replace("\n", " ")
+                synchronized(flowingThai) {
+                    flowingSource.append(clean)
+                    if (flowingSource.length > 1500) {
+                        flowingSource.delete(0, flowingSource.length - 1200)
+                    }
+                }
+            },
+            onTurnComplete = {
+                synchronized(flowingThai) {
+                    if (flowingThai.isNotEmpty() && !flowingThai.endsWith(" ")) {
+                        flowingThai.append(" ")
+                    }
+                }
+            },
+            onAudioOutPcm24k = { pcm24k ->
+                if (repo.settings.value.playTranslatedAudio) {
+                    playPcm24k(pcm24k)
+                }
+            }
+        )
+        liveWsClient = wsClient
+        wsClient.connect(initialSettings)
+
+        captureJob?.cancel()
+        captureJob = scope.launch(Dispatchers.IO) {
+            val readBuf = ByteArray(3200) // 100ms of 16kHz 16-bit mono PCM
+            while (isActive) {
+                val read = record.read(readBuf, 0, readBuf.size)
+                if (read > 0) {
+                    wsClient.sendPcm16kChunk(readBuf, read)
+                }
+            }
+        }
+    }
+
+    private fun playPcm24k(pcm: ByteArray) {
+        val track = audioTrack ?: run {
+            val minBuf = AudioTrack.getMinBufferSize(
+                24_000,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(4096)
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(24_000)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBuf * 2)
+                .build().also {
+                    it.setVolume(repo.settings.value.translatedVolume)
+                    it.play()
+                    audioTrack = it
+                }
+        }
+        track.write(pcm, 0, pcm.size)
+    }
+
+    private fun startChunkedCapture(record: AudioRecord) {
+        overlay?.updateStatusColor(Color.rgb(16, 185, 129))
         captureJob?.cancel()
         captureJob = scope.launch(Dispatchers.IO) {
             val readBuf = ByteArray(3200)
@@ -203,53 +323,46 @@ class LiveSubtitleService : Service() {
     private fun processAudioChunk(pcm: ByteArray) {
         scope.launch(Dispatchers.IO) {
             val settings = repo.settings.value
-            val recentCtx = synchronized(translatedHistory) { translatedHistory.toList() }
+            val ctx = synchronized(recentContext) { recentContext.toList() }
 
-            if (settings.translationProvider == TranslationProvider.GEMINI) {
-                // Direct Audio -> Natural Thai via Gemini 3.5 Flash Lite (skips Sensvoice)
-                val transRes = translatorClient.translateAudioDirectWithGemini(pcm, settings, recentCtx)
+            if (settings.translationProvider == TranslationProvider.GEMINI_CHUNK) {
+                val transRes = translatorClient.translateAudioDirectWithGemini(pcm, settings, ctx)
                 val translated = transRes.getOrElse { "[Gemini Error: ${it.message}]" }
                 if (translated.isBlank()) return@launch
-                pushSubtitle(source = "", translated = translated, bilingual = settings.bilingual)
+                appendFlowingChunk("", translated, settings.bilingual)
                 return@launch
             }
 
-            // ASR (Sensvoice) -> Filter noise -> Translate
             val asrRes = asrClient.transcribe(pcm, settings)
-            val rawTranscript = asrRes.getOrNull()?.trim().orEmpty()
-            val cleanTranscript = TranslatorClient.sanitizeSubtitle(rawTranscript)
+            val cleanTranscript = TranslatorClient.sanitizeSubtitle(asrRes.getOrNull().orEmpty())
             if (cleanTranscript.isBlank()) return@launch
 
-            val transRes = translatorClient.translate(cleanTranscript, settings, recentCtx)
+            val transRes = translatorClient.translate(cleanTranscript, settings, ctx)
             val translated = transRes.getOrElse { "[แปลไม่สำเร็จ: ${it.message}]" }
             if (translated.isBlank()) return@launch
 
-            pushSubtitle(source = cleanTranscript, translated = translated, bilingual = settings.bilingual)
+            appendFlowingChunk(cleanTranscript, translated, settings.bilingual)
         }
     }
 
-    private fun pushSubtitle(source: String, translated: String, bilingual: Boolean) {
+    private fun appendFlowingChunk(source: String, translated: String, bilingual: Boolean) {
         scope.launch(Dispatchers.Main) {
-            val outputFlow: String
-            val sourceFlow: String
-            synchronized(translatedHistory) {
-                if (translatedHistory.size >= 40) translatedHistory.removeFirst()
-                translatedHistory.addLast(translated)
-                outputFlow = translatedHistory.joinToString(" ")
+            val textNow: String
+            synchronized(flowingThai) {
+                if (recentContext.size >= 10) recentContext.removeFirst()
+                recentContext.addLast(translated)
 
-                if (source.isNotBlank()) {
-                    if (sourceHistory.size >= 40) sourceHistory.removeFirst()
-                    sourceHistory.addLast(source)
+                if (flowingThai.isNotEmpty() && !flowingThai.endsWith(" ")) {
+                    flowingThai.append(" ")
                 }
-                sourceFlow = if (bilingual && source.isNotBlank()) sourceHistory.lastOrNull().orEmpty() else ""
+                flowingThai.append(translated.replace("\n", " ").trim())
+                if (flowingThai.length > 3500) {
+                    flowingThai.delete(0, flowingThai.length - 3000)
+                }
+                textNow = flowingThai.toString()
             }
-
-            // Clean Thai-only flowing stream by default; scrollable history built in
-            overlay?.updateTranscripts(sourceFlow, outputFlow)
-            _liveState.value = _liveState.value.copy(
-                lastSource = source,
-                lastTranslated = translated
-            )
+            overlay?.updateTranscripts(if (bilingual) source else "", textNow)
+            _liveState.value = _liveState.value.copy(lastSource = source, lastTranslated = translated)
         }
     }
 
@@ -269,8 +382,11 @@ class LiveSubtitleService : Service() {
 
     override fun onDestroy() {
         captureJob?.cancel()
+        liveWsClient?.close()
         runCatching { audioRecord?.stop() }
         runCatching { audioRecord?.release() }
+        runCatching { audioTrack?.stop() }
+        runCatching { audioTrack?.release() }
         runCatching { mediaProjection?.stop() }
         overlay?.hide()
         _liveState.value = LiveState(isRunning = false, statusText = "หยุดทำงานแล้ว")
@@ -282,11 +398,7 @@ class LiveSubtitleService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "Lazy-Subx Live Subtitle",
-                NotificationManager.IMPORTANCE_LOW
-            )
+            val ch = NotificationChannel(CHANNEL_ID, "Lazy-Subx Live Subtitle", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
     }

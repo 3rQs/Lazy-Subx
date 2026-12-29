@@ -12,8 +12,6 @@ class SettingsRepository(context: Context) {
     val settings: StateFlow<UserSettings> = _settings.asStateFlow()
 
     private fun load(): UserSettings {
-        val migratedV2 = prefs.getBoolean("migrated_v2_flow", false)
-
         val provider = runCatching {
             TranslationProvider.valueOf(prefs.getString("translationProvider", TranslationProvider.GEMINI.name)!!)
         }.getOrDefault(TranslationProvider.GEMINI)
@@ -22,24 +20,27 @@ class SettingsRepository(context: Context) {
             SourceLanguageFocus.valueOf(prefs.getString("sourceLanguage", SourceLanguageFocus.AUTO.name)!!)
         }.getOrDefault(SourceLanguageFocus.AUTO)
 
-        val loaded = UserSettings(
+        return UserSettings(
             overlayX = prefs.getInt("overlayX", -1),
             overlayY = prefs.getInt("overlayY", -1),
             overlayWidthDp = prefs.getInt("overlayWidthDp", 340),
             overlayHeightDp = prefs.getInt("overlayHeightDp", 128),
             fontSizeSp = prefs.getFloat("fontSizeSp", 18f),
             backgroundAlpha = prefs.getFloat("backgroundAlpha", 0.78f),
-            bilingual = if (!migratedV2) false else prefs.getBoolean("bilingual", false),
+            bilingual = prefs.getBoolean("bilingual", false),
             overlayAutoHideMs = prefs.getLong("overlayAutoHideMs", 5_000L),
+            playTranslatedAudio = prefs.getBoolean("playTranslatedAudio", false),
+            translatedVolume = prefs.getFloat("translatedVolume", 1.0f),
             sourceLanguage = srcLang,
             targetLanguage = prefs.getString("targetLanguage", "th") ?: "th",
-            chunkDurationMs = if (!migratedV2) 3_500 else prefs.getInt("chunkDurationMs", 3_500),
+            chunkDurationMs = prefs.getInt("chunkDurationMs", 3_000),
             vadThreshold = prefs.getFloat("vadThreshold", 0.012f),
             asrName = prefs.getString("asrName", "Sensvoice") ?: "Sensvoice",
             asrEndpoint = prefs.getString("asrEndpoint", "https://54-66-213-155.sslip.io/v1/audio/transcriptions")
                 ?: "https://54-66-213-155.sslip.io/v1/audio/transcriptions",
             asrModel = prefs.getString("asrModel", "Sensvoice") ?: "Sensvoice",
             asrApiKey = prefs.getString("asrApiKey", "") ?: "",
+            geminiLiveModel = prefs.getString("geminiLiveModel", "gemini-4-live-translate") ?: "gemini-4-live-translate",
             geminiModel = prefs.getString("geminiModel", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite",
             geminiApiKey = prefs.getString("geminiApiKey", "") ?: "",
             translationProvider = provider,
@@ -49,15 +50,8 @@ class SettingsRepository(context: Context) {
             translatorModel = prefs.getString("translatorModel", "nvidia/nemotron-3.5-lightning-30b-a3b")
                 ?: "nvidia/nemotron-3.5-lightning-30b-a3b",
             translatorApiKey = prefs.getString("translatorApiKey", "") ?: "",
-            systemPrompt = if (!migratedV2) UserSettings.DEFAULT_PROMPT
-                else (prefs.getString("systemPrompt", UserSettings.DEFAULT_PROMPT) ?: UserSettings.DEFAULT_PROMPT),
+            systemPrompt = prefs.getString("systemPrompt", UserSettings.DEFAULT_PROMPT) ?: UserSettings.DEFAULT_PROMPT,
         )
-
-        if (!migratedV2) {
-            prefs.edit().putBoolean("migrated_v2_flow", true).apply()
-            save(loaded)
-        }
-        return loaded
     }
 
     fun update(transform: (UserSettings) -> UserSettings): UserSettings {
@@ -79,6 +73,8 @@ class SettingsRepository(context: Context) {
             .putFloat("backgroundAlpha", s.backgroundAlpha)
             .putBoolean("bilingual", s.bilingual)
             .putLong("overlayAutoHideMs", s.overlayAutoHideMs)
+            .putBoolean("playTranslatedAudio", s.playTranslatedAudio)
+            .putFloat("translatedVolume", s.translatedVolume)
             .putString("sourceLanguage", s.sourceLanguage.name)
             .putString("targetLanguage", s.targetLanguage)
             .putInt("chunkDurationMs", s.chunkDurationMs)
@@ -87,6 +83,7 @@ class SettingsRepository(context: Context) {
             .putString("asrEndpoint", s.asrEndpoint)
             .putString("asrModel", s.asrModel)
             .putString("asrApiKey", s.asrApiKey)
+            .putString("geminiLiveModel", s.geminiLiveModel)
             .putString("geminiModel", s.geminiModel)
             .putString("geminiApiKey", s.geminiApiKey)
             .putString("translationProvider", s.translationProvider.name)

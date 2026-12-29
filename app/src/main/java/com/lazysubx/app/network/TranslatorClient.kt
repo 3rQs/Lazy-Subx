@@ -30,7 +30,7 @@ class TranslatorClient {
         if (clean.isBlank()) return@withContext Result.success("")
         when (settings.translationProvider) {
             TranslationProvider.GOOGLE_DIRECT -> translateGoogleDirect(clean, settings.targetLanguage)
-            TranslationProvider.GEMINI, TranslationProvider.GEMINI_TEXT ->
+            TranslationProvider.GEMINI, TranslationProvider.GEMINI_CHUNK, TranslationProvider.GEMINI_TEXT ->
                 translateTextWithGemini(clean, settings, recentContext)
             TranslationProvider.NVIDIA -> translateNvidiaNim(clean, settings, recentContext)
         }
@@ -96,7 +96,7 @@ class TranslatorClient {
         val sample = "おはようございます。今日はいい天気ですね。"
         val res = when (settings.translationProvider) {
             TranslationProvider.GOOGLE_DIRECT -> translateGoogleDirect(sample, settings.targetLanguage)
-            TranslationProvider.GEMINI, TranslationProvider.GEMINI_TEXT ->
+            TranslationProvider.GEMINI, TranslationProvider.GEMINI_CHUNK, TranslationProvider.GEMINI_TEXT ->
                 translateTextWithGemini(sample, settings, emptyList())
             TranslationProvider.NVIDIA -> translateNvidiaNim(sample, settings, emptyList())
         }

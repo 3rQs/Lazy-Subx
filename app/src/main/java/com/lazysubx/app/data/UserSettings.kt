@@ -1,8 +1,9 @@
 package com.lazysubx.app.data
 
 enum class TranslationProvider(val displayName: String) {
-    GEMINI("Gemini ฟังเสียงแปลตรง (แนะนำ)"),
-    GEMINI_TEXT("Sensvoice + Gemini แปล"),
+    GEMINI("Gemini Live สตรีมสด (แบบ Mimi ⭐)"),
+    GEMINI_CHUNK("Gemini 3.5 Flash Lite (ตัดช่วง)"),
+    GEMINI_TEXT("Sensvoice + Gemini 3.5"),
     GOOGLE_DIRECT("Google แปลตรง"),
     NVIDIA("NVIDIA NIM")
 }
@@ -16,7 +17,6 @@ enum class SourceLanguageFocus(val code: String, val label: String) {
 }
 
 data class UserSettings(
-    // ---- Overlay geometry & appearance ----
     val overlayX: Int = -1,
     val overlayY: Int = -1,
     val overlayWidthDp: Int = 340,
@@ -29,23 +29,23 @@ data class UserSettings(
     val translatedVolume: Float = 1.0f,
     val geminiFlashTestMode: Boolean = false,
 
-    // ---- Language & Audio Capture ----
     val sourceLanguage: SourceLanguageFocus = SourceLanguageFocus.AUTO,
     val targetLanguage: String = "th",
-    val chunkDurationMs: Int = 3_500,
+    val chunkDurationMs: Int = 3_000,
     val vadThreshold: Float = 0.012f,
 
-    // ---- ASR Settings (Sensvoice) ----
+    // ASR (Sensvoice)
     val asrName: String = "Sensvoice",
     val asrEndpoint: String = "https://54-66-213-155.sslip.io/v1/audio/transcriptions",
     val asrModel: String = "Sensvoice",
     val asrApiKey: String = "",
 
-    // ---- Gemini Settings (Default: gemini-3.5-flash-lite) ----
+    // Gemini Live (WebSocket) & Gemini Flash Lite (REST)
+    val geminiLiveModel: String = "gemini-4-live-translate",
     val geminiModel: String = "gemini-3.5-flash-lite",
     val geminiApiKey: String = "",
 
-    // ---- NVIDIA / OpenAI-compatible Translator Settings ----
+    // NVIDIA NIM
     val translationProvider: TranslationProvider = TranslationProvider.GEMINI,
     val translatorName: String = "nvidia",
     val translatorEndpoint: String = "https://integrate.api.nvidia.com/v1",
@@ -55,10 +55,7 @@ data class UserSettings(
 ) {
     companion object {
         const val DEFAULT_PROMPT =
-            "แปลคำพูดภาษาญี่ปุ่นหรือจีนเป็นภาษาไทยแบบภาษาพูดที่เป็นธรรมชาติ กระชับ อ่านแล้วเข้าใจทันทีเหมือนซับหนังจริง\n" +
-            "กฎเหล็ก:\n" +
-            "1. ใช้ภาษาพูดไทยธรรมชาติ ห้ามใช้คำว่า \"ครับ/ค่ะ\" ห้ามแปลแข็งหรือทางการเกินจริง\n" +
-            "2. ตอบเฉพาะคำแปลภาษาไทยล้วนๆ ห้ามใส่วงเล็บ ห้ามใส่อธิบาย ห้ามใส่จุด \".\" ท้ายประโยค\n" +
-            "3. ถ้าไม่มีเสียงพูด เป็นเสียงดนตรี หรือเสียงรบกวน ให้ตอบกลับเป็นค่าว่างทันที (ห้ามพิมพ์คำว่า ไม่มีข้อความ หรือ ค่าว่าง)"
+            "แปลคำพูดภาษาญี่ปุ่นหรือจีนเป็นภาษาไทยแบบภาษาพูดที่เป็นธรรมชาติ กระชับ อ่านแล้วเข้าใจทันทีเหมือนซับหนังจริง " +
+            "ใช้ภาษาพูดที่ลื่นไหล ห้ามใช้คำว่า ครับ/ค่ะ เว้นแต่ต้นฉบับสุภาพมาก ตอบเฉพาะคำแปลภาษาไทยล้วนๆ ไม่ต้องใส่วงเล็บหรือคำอธิบาย"
     }
 }

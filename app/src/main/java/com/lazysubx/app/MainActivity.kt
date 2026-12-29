@@ -40,6 +40,7 @@ import com.lazysubx.app.data.SourceLanguageFocus
 import com.lazysubx.app.data.TranslationProvider
 import com.lazysubx.app.data.UserSettings
 import com.lazysubx.app.network.AsrClient
+import com.lazysubx.app.network.GeminiLiveWebSocketClient
 import com.lazysubx.app.network.TestResult
 import com.lazysubx.app.network.TranslatorClient
 import com.lazysubx.app.service.LiveSubtitleService
@@ -317,6 +318,7 @@ private fun ApiAndPromptTab(
 ) {
     val scope = rememberCoroutineScope()
 
+    var geminiLiveModel by remember(settings.geminiLiveModel) { mutableStateOf(settings.geminiLiveModel) }
     var geminiModel by remember(settings.geminiModel) { mutableStateOf(settings.geminiModel) }
     var geminiApiKey by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
     var showGeminiKey by remember { mutableStateOf(false) }
@@ -348,7 +350,14 @@ private fun ApiAndPromptTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // ---- Gemini Card (Primary) ----
-        SectionCard("#Gemini · แปลไทยธรรมชาติ (ค่าหลัก)") {
+        SectionCard("#Gemini · สตรีมสดแบบ Mimi (ค่าหลัก)") {
+            OutlinedTextField(
+                value = geminiLiveModel,
+                onValueChange = { geminiLiveModel = it },
+                label = { Text("Gemini Live Model (เช่น gemini-4-live-translate)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
             OutlinedTextField(
                 value = geminiModel,
                 onValueChange = { geminiModel = it },
@@ -384,6 +393,7 @@ private fun ApiAndPromptTab(
                     onClick = {
                         repo.update {
                             it.copy(
+                                geminiLiveModel = geminiLiveModel.trim(),
                                 geminiModel = geminiModel.trim(),
                                 geminiApiKey = geminiApiKey.trim(),
                                 systemPrompt = prompt.trim()
@@ -399,12 +409,13 @@ private fun ApiAndPromptTab(
                     onClick = {
                         geminiTesting = true
                         val draft = settings.copy(
-                            geminiModel = geminiModel.trim(),
+                            geminiLiveModel = geminiLiveModel.trim(),
+                                geminiModel = geminiModel.trim(),
                             geminiApiKey = geminiApiKey.trim(),
                             systemPrompt = prompt.trim()
                         )
                         scope.launch {
-                            geminiTestResult = translatorClient.testGemini(draft)
+                            geminiTestResult = GeminiLiveWebSocketClient.testLiveHandshake(draft)
                             geminiTesting = false
                         }
                     },
