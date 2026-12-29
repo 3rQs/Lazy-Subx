@@ -63,7 +63,7 @@ class LiveSubtitleService : Service() {
     private var processingJob: Job? = null
     private var liveConnectJob: Job? = null
     private var liveRotationJob: Job? = null
-    private var liveClient: GeminiLiveClient? = null
+    @Volatile private var liveClient: GeminiLiveClient? = null
     @Volatile private var liveStreamingActive = false
     @Volatile private var liveRotating = false
     private val rotationAudioLock = Any()
@@ -91,7 +91,7 @@ class LiveSubtitleService : Service() {
             onRestartRequested = {
                 synchronized(flowingThai) {
                     flowingThai.clear()
-                    recentContext.clear()
+                    synchronized(recentContext) { recentContext.clear() }
                     liveDraftThai = ""
                 }
                 overlay?.updateTranscripts("", "กำลังเชื่อมต่อใหม่และฟังเสียงสื่อ...")
@@ -315,42 +315,44 @@ class LiveSubtitleService : Service() {
         record.startRecording()
         captureJob?.cancel()
         captureJob = scope.launch(Dispatchers.IO) {
-            val readBuffer = ByteArray(GeminiLiveClient.AUDIO_FRAME_BYTES)
-            val pending = ByteArrayOutputStream(GeminiLiveClient.AUDIO_FRAME_BYTES * 2)
-            while (isActive) {
-                val read = record.read(readBuffer, 0, readBuffer.size)
-                if (read < 0) error("AudioRecord อ่านเสียงไม่สำเร็จ ($read)")
-                if (read == 0) continue
-                pending.write(readBuffer, 0, read)
-                val buffered = pending.toByteArray()
-                var offset = 0
-                while (buffered.size - offset >= GeminiLiveClient.AUDIO_FRAME_BYTES && isActive) {
-                    val frame = buffered.copyOfRange(offset, offset + GeminiLiveClient.AUDIO_FRAME_BYTES)
-                    val accepted = synchronized(rotationAudioLock) {
-                        if (liveRotating) {
-                            if (rotationAudioQueue.size >= MAX_ROTATION_AUDIO_FRAMES) {
-                                false
+            try {
+                val readBuffer = ByteArray(GeminiLiveClient.AUDIO_FRAME_BYTES)
+                val pending = ByteArrayOutputStream(GeminiLiveClient.AUDIO_FRAME_BYTES * 2)
+                while (isActive) {
+                    val read = record.read(readBuffer, 0, readBuffer.size)
+                    if (read < 0) error("AudioRecord อ่านเสียงไม่สำเร็จ ($read)")
+                    if (read == 0) continue
+                    pending.write(readBuffer, 0, read)
+                    val buffered = pending.toByteArray()
+                    var offset = 0
+                    while (buffered.size - offset >= GeminiLiveClient.AUDIO_FRAME_BYTES && isActive) {
+                        val frame = buffered.copyOfRange(offset, offset + GeminiLiveClient.AUDIO_FRAME_BYTES)
+                        val accepted = synchronized(rotationAudioLock) {
+                            if (liveRotating) {
+                                if (rotationAudioQueue.size >= MAX_ROTATION_AUDIO_FRAMES) false
+                                else { rotationAudioQueue.addLast(frame); true }
                             } else {
-                                rotationAudioQueue.addLast(frame)
-                                true
+                                liveClient?.sendAudio(frame) ?: false
                             }
-                        } else {
-                            liveClient?.sendAudio(frame) ?: false
                         }
+                        if (!accepted) error("ส่งเสียงไป Gemini Live ไม่ทัน คิวเสียงเต็ม")
+                        offset += GeminiLiveClient.AUDIO_FRAME_BYTES
                     }
-                    if (!accepted) {
-                        withContext(Dispatchers.Main.immediate) {
-                            _liveState.value = _liveState.value.copy(statusText = "ส่งเสียงไป Gemini Live ไม่ทัน ระบบหยุดเพื่อป้องกันเสียงตกหล่น")
-                            overlay?.updateStatusColor(Color.rgb(239, 68, 68))
-                            overlay?.updateTranscripts("", _liveState.value.statusText)
-                            stopSelf()
-                        }
-                        return@launch
-                    }
-                    offset += GeminiLiveClient.AUDIO_FRAME_BYTES
+                    pending.reset()
+                    if (offset < buffered.size) pending.write(buffered, offset, buffered.size - offset)
                 }
-                pending.reset()
-                if (offset < buffered.size) pending.write(buffered, offset, buffered.size - offset)
+            } catch (error: Exception) {
+                if (isActive) {
+                    withContext(Dispatchers.Main.immediate) {
+                        _liveState.value = _liveState.value.copy(
+                            statusText = "ระบบรับเสียงหยุดทำงาน: ${error.message ?: "เกิดข้อผิดพลาด"}"
+                        )
+                        overlay?.updateStatusColor(Color.rgb(239, 68, 68))
+                        overlay?.updateTranscripts("", _liveState.value.statusText)
+                        Toast.makeText(this@LiveSubtitleService, _liveState.value.statusText, Toast.LENGTH_LONG).show()
+                        stopSelf()
+                    }
+                }
             }
         }
     }
