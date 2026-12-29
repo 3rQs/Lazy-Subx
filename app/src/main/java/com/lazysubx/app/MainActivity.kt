@@ -1,0 +1,583 @@
+package com.lazysubx.app
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.lazysubx.app.data.SettingsRepository
+import com.lazysubx.app.data.SourceLanguageFocus
+import com.lazysubx.app.data.TranslationProvider
+import com.lazysubx.app.data.UserSettings
+import com.lazysubx.app.network.AsrClient
+import com.lazysubx.app.network.TestResult
+import com.lazysubx.app.network.TranslatorClient
+import com.lazysubx.app.service.LiveSubtitleService
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var repo: SettingsRepository
+    private val asrClient = AsrClient()
+    private val translatorClient = TranslatorClient()
+
+    private val audioPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { requestMediaProjection() }
+
+    private val projectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK && res.data != null) {
+            val intent = Intent(this, LiveSubtitleService::class.java).apply {
+                putExtra(LiveSubtitleService.EXTRA_RESULT_CODE, res.resultCode)
+                putExtra(LiveSubtitleService.EXTRA_RESULT_DATA, res.data)
+            }
+            ContextCompat.startForegroundService(this, intent)
+        } else {
+            Toast.makeText(this, "ต้องอนุญาตจับเสียงสื่อเพื่อใช้งานซับสด", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        repo = SettingsRepository(applicationContext)
+
+        setContent {
+            LazySubxTheme {
+                LazySubxApp(
+                    repo = repo,
+                    asrClient = asrClient,
+                    translatorClient = translatorClient,
+                    onStartLive = { startLiveFlow() },
+                    onStopLive = {
+                        startService(Intent(this, LiveSubtitleService::class.java).setAction(LiveSubtitleService.ACTION_STOP))
+                    },
+                    onToggleLock = {
+                        startService(Intent(this, LiveSubtitleService::class.java).setAction(LiveSubtitleService.ACTION_TOGGLE_LOCK))
+                    },
+                    onToggleBubble = {
+                        startService(Intent(this, LiveSubtitleService::class.java).setAction(LiveSubtitleService.ACTION_TOGGLE_BUBBLE))
+                    }
+                )
+            }
+        }
+    }
+
+    private fun startLiveFlow() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "กรุณาเปิดสิทธิ์ 'แสดงทับแอปอื่น' ให้ Lazy-Subx", Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return
+        }
+        val perms = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+        audioPermLauncher.launch(perms)
+    }
+
+    private fun requestMediaProjection() {
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projectionLauncher.launch(mpm.createScreenCaptureIntent())
+    }
+}
+
+private val BgDark = Color(0xFF0B0F19)
+private val CardDark = Color(0xFF131A2A)
+private val AccentCyan = Color(0xFF38BDF8)
+private val AccentIndigo = Color(0xFF6366F1)
+private val SuccessGreen = Color(0xFF10B981)
+private val DangerRed = Color(0xFFEF4444)
+
+@Composable
+fun LazySubxTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = AccentCyan,
+            secondary = AccentIndigo,
+            background = BgDark,
+            surface = CardDark,
+            onBackground = Color.White,
+            onSurface = Color.White,
+        ),
+        content = content
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LazySubxApp(
+    repo: SettingsRepository,
+    asrClient: AsrClient,
+    translatorClient: TranslatorClient,
+    onStartLive: () -> Unit,
+    onStopLive: () -> Unit,
+    onToggleLock: () -> Unit,
+    onToggleBubble: () -> Unit,
+) {
+    val settings by repo.settings.collectAsState()
+    val liveState by LiveSubtitleService.liveState.collectAsState()
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    Scaffold(
+        containerColor = BgDark,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = BgDark),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(if (liveState.isRunning) SuccessGreen else AccentCyan)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text("Lazy-Subx", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Color.White)
+                            Text("Live Media Subtitle · JP/ZH → ไทยธรรมชาติ", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                        }
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = CardDark) {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Rounded.Subtitles, null) },
+                    label = { Text("หน้าหลัก") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Rounded.Tune, null) },
+                    label = { Text("ASR & แปลภาษา") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Rounded.Layers, null) },
+                    label = { Text("หน้าต่างลอย") }
+                )
+            }
+        }
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            when (selectedTab) {
+                0 -> HomeTab(settings, liveState, repo, onStartLive, onStopLive, onToggleLock, onToggleBubble)
+                1 -> ApiAndPromptTab(settings, repo, asrClient, translatorClient)
+                2 -> OverlaySettingsTab(settings, repo)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeTab(
+    settings: UserSettings,
+    liveState: com.lazysubx.app.service.LiveState,
+    repo: SettingsRepository,
+    onStartLive: () -> Unit,
+    onStopLive: () -> Unit,
+    onToggleLock: () -> Unit,
+    onToggleBubble: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.linearGradient(
+                        if (liveState.isRunning) listOf(Color(0xFF064E3B), Color(0xFF0F172A))
+                        else listOf(Color(0xFF1E293B), Color(0xFF1E1B4B))
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                .padding(20.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    if (liveState.isRunning) "กำลังแปลซับสดอยู่" else "พร้อมเริ่มถอดเสียงสื่อ",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Text(
+                    "ASR: ${settings.asrName} (${settings.asrModel})  •  แปล: ${settings.translationProvider.displayName}",
+                    fontSize = 12.sp,
+                    color = Color(0xFFCBD5E1)
+                )
+                Button(
+                    onClick = { if (liveState.isRunning) onStopLive() else onStartLive() },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (liveState.isRunning) DangerRed else AccentCyan,
+                        contentColor = if (liveState.isRunning) Color.White else Color(0xFF082F49)
+                    )
+                ) {
+                    Icon(if (liveState.isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (liveState.isRunning) "หยุดซับไตเติลลอย" else "เริ่มแสดงซับไตเติลลอย",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+
+                if (liveState.isRunning) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onToggleLock, modifier = Modifier.weight(1f)) {
+                            Icon(if (liveState.isLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (liveState.isLocked) "ปลดล็อกสัมผัส" else "ล็อกทะลุจอ", fontSize = 12.sp)
+                        }
+                        OutlinedButton(onClick = onToggleBubble, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.PictureInPictureAlt, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("ย่อเป็นปุ่มลอย", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        SectionCard("ตัวแปลภาษาด่วน") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FilterChip(
+                    selected = settings.translationProvider == TranslationProvider.NVIDIA,
+                    onClick = { repo.update { it.copy(translationProvider = TranslationProvider.NVIDIA) } },
+                    label = { Text("NVIDIA NIM (หลัก)") },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = settings.translationProvider == TranslationProvider.GOOGLE_DIRECT,
+                    onClick = { repo.update { it.copy(translationProvider = TranslationProvider.GOOGLE_DIRECT) } },
+                    label = { Text("Google แปลตรง") },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        SectionCard("ตัวอย่างข้อความล่าสุด") {
+            Text(
+                liveState.lastSource.ifBlank { "ยังไม่มีข้อความต้นฉบับ..." },
+                color = Color(0xFFFFE082),
+                fontSize = 13.sp
+            )
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            Text(
+                liveState.lastTranslated.ifBlank { "คำแปลภาษาไทยจะแสดงที่นี่และบนหน้าต่างลอย" },
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApiAndPromptTab(
+    settings: UserSettings,
+    repo: SettingsRepository,
+    asrClient: AsrClient,
+    translatorClient: TranslatorClient,
+) {
+    val scope = rememberCoroutineScope()
+
+    var asrName by remember(settings.asrName) { mutableStateOf(settings.asrName) }
+    var asrEndpoint by remember(settings.asrEndpoint) { mutableStateOf(settings.asrEndpoint) }
+    var asrModel by remember(settings.asrModel) { mutableStateOf(settings.asrModel) }
+    var asrApiKey by remember(settings.asrApiKey) { mutableStateOf(settings.asrApiKey) }
+    var asrTesting by remember { mutableStateOf(false) }
+    var asrTestResult by remember { mutableStateOf<TestResult?>(null) }
+
+    var trName by remember(settings.translatorName) { mutableStateOf(settings.translatorName) }
+    var trEndpoint by remember(settings.translatorEndpoint) { mutableStateOf(settings.translatorEndpoint) }
+    var trModel by remember(settings.translatorModel) { mutableStateOf(settings.translatorModel) }
+    var trApiKey by remember(settings.translatorApiKey) { mutableStateOf(settings.translatorApiKey) }
+    var prompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
+    var trTesting by remember { mutableStateOf(false) }
+    var trTestResult by remember { mutableStateOf<TestResult?>(null) }
+    var showTrKey by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SectionCard("#ASR · ถอดเสียง (Sensvoice)") {
+            OutlinedTextField(value = asrName, onValueChange = { asrName = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = asrEndpoint, onValueChange = { asrEndpoint = it }, label = { Text("Endpoint") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = asrModel, onValueChange = { asrModel = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = asrApiKey, onValueChange = { asrApiKey = it }, label = { Text("API Key (ถ้ามี)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        repo.update {
+                            it.copy(
+                                asrName = asrName.trim(),
+                                asrEndpoint = asrEndpoint.trim(),
+                                asrModel = asrModel.trim(),
+                                asrApiKey = asrApiKey.trim()
+                            )
+                        }
+                        asrTestResult = TestResult(true, "บันทึกการตั้งค่า ASR แล้ว", 0)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("บันทึก") }
+
+                OutlinedButton(
+                    enabled = !asrTesting,
+                    onClick = {
+                        asrTesting = true
+                        val draft = settings.copy(
+                            asrName = asrName.trim(),
+                            asrEndpoint = asrEndpoint.trim(),
+                            asrModel = asrModel.trim(),
+                            asrApiKey = asrApiKey.trim()
+                        )
+                        scope.launch {
+                            asrTestResult = asrClient.testConnection(draft)
+                            asrTesting = false
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (asrTesting) "กำลังทดสอบ..." else "ทดสอบ") }
+            }
+
+            asrTestResult?.let { StatusBanner(it) }
+        }
+
+        SectionCard("#Translator · แปลภาษา (NVIDIA NIM / Google)") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FilterChip(
+                    selected = settings.translationProvider == TranslationProvider.NVIDIA,
+                    onClick = { repo.update { it.copy(translationProvider = TranslationProvider.NVIDIA) } },
+                    label = { Text("NVIDIA NIM") },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = settings.translationProvider == TranslationProvider.GOOGLE_DIRECT,
+                    onClick = { repo.update { it.copy(translationProvider = TranslationProvider.GOOGLE_DIRECT) } },
+                    label = { Text("Google แปลตรง") },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            OutlinedTextField(value = trName, onValueChange = { trName = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = trEndpoint, onValueChange = { trEndpoint = it }, label = { Text("Endpoint") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = trModel, onValueChange = { trModel = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = trApiKey,
+                onValueChange = { trApiKey = it },
+                label = { Text("NVIDIA API Key (nvapi-...)") },
+                singleLine = true,
+                visualTransformation = if (showTrKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showTrKey = !showTrKey }) {
+                        Icon(if (showTrKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = prompt,
+                onValueChange = { prompt = it },
+                label = { Text("System Prompt (ปรับสไตล์ภาษาไทยธรรมชาติ)") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        repo.update {
+                            it.copy(
+                                translatorName = trName.trim(),
+                                translatorEndpoint = trEndpoint.trim(),
+                                translatorModel = trModel.trim(),
+                                translatorApiKey = trApiKey.trim(),
+                                systemPrompt = prompt.trim()
+                            )
+                        }
+                        trTestResult = TestResult(true, "บันทึกการตั้งค่า Translator & Prompt แล้ว", 0)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("บันทึก") }
+
+                OutlinedButton(
+                    enabled = !trTesting,
+                    onClick = {
+                        trTesting = true
+                        val draft = settings.copy(
+                            translatorName = trName.trim(),
+                            translatorEndpoint = trEndpoint.trim(),
+                            translatorModel = trModel.trim(),
+                            translatorApiKey = trApiKey.trim(),
+                            systemPrompt = prompt.trim()
+                        )
+                        scope.launch {
+                            trTestResult = translatorClient.testConnection(draft)
+                            trTesting = false
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (trTesting) "กำลังทดสอบ..." else "ทดสอบ") }
+            }
+
+            trTestResult?.let { StatusBanner(it) }
+        }
+    }
+}
+
+@Composable
+private fun OverlaySettingsTab(settings: UserSettings, repo: SettingsRepository) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SectionCard("การแสดงผลหน้าต่างลอย (ซิงก์กับหน้าต่างลอย)") {
+            Text("ขนาดตัวอักษร: ${settings.fontSizeSp.toInt()} sp", fontSize = 13.sp)
+            Slider(
+                value = settings.fontSizeSp,
+                onValueChange = { v -> repo.update { it.copy(fontSizeSp = v) } },
+                valueRange = 12f..32f
+            )
+
+            Text("ความทึบพื้นหลัง: ${(settings.backgroundAlpha * 100).toInt()}%", fontSize = 13.sp)
+            Slider(
+                value = settings.backgroundAlpha,
+                onValueChange = { v -> repo.update { it.copy(backgroundAlpha = v) } },
+                valueRange = 0f..0.95f
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("แสดงต้นฉบับคู่กับคำแปล (Bilingual)", fontSize = 14.sp)
+                Switch(
+                    checked = settings.bilingual,
+                    onCheckedChange = { checked -> repo.update { it.copy(bilingual = checked) } }
+                )
+            }
+
+            Text("ซ่อนแถบควบคุมอัตโนมัติ: ${settings.overlayAutoHideMs / 1000} วินาที", fontSize = 13.sp)
+            Slider(
+                value = (settings.overlayAutoHideMs / 1000f),
+                onValueChange = { sec -> repo.update { it.copy(overlayAutoHideMs = (sec.toLong() * 1000L)) } },
+                valueRange = 2f..15f
+            )
+
+            OutlinedButton(
+                onClick = { repo.update { it.copy(overlayX = -1, overlayY = -1, overlayWidthDp = 340, overlayHeightDp = 128) } },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("รีเซ็ตตำแหน่งและขนาดหน้าต่างลอย") }
+        }
+
+        SectionCard("ภาษาและเสียง (ตั้งค่าเพิ่มเติมในแอปหลัก)") {
+            Text("ภาษาต้นฉบับ (Auto Detect เน้นญี่ปุ่น/จีน)", fontSize = 13.sp, color = Color(0xFF94A3B8))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SourceLanguageFocus.entries.forEach { lang ->
+                    FilterChip(
+                        selected = settings.sourceLanguage == lang,
+                        onClick = { repo.update { it.copy(sourceLanguage = lang) } },
+                        label = { Text(lang.label) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Text("ช่วงเวลาตัดเสียงส่งถอดความ: ${settings.chunkDurationMs / 1000.0} วินาที", fontSize = 13.sp)
+            Slider(
+                value = settings.chunkDurationMs.toFloat(),
+                onValueChange = { ms -> repo.update { it.copy(chunkDurationMs = ms.toInt()) } },
+                valueRange = 1500f..6000f,
+                steps = 8
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(CardDark)
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = AccentCyan)
+        content()
+    }
+}
+
+@Composable
+private fun StatusBanner(result: TestResult) {
+    val bg = if (result.success) SuccessGreen.copy(alpha = 0.16f) else DangerRed.copy(alpha = 0.16f)
+    val fg = if (result.success) Color(0xFF6EE7B7) else Color(0xFFFCA5A5)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .padding(10.dp)
+    ) {
+        Text(result.message, color = fg, fontSize = 12.sp)
+    }
+}
