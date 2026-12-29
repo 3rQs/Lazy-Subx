@@ -190,6 +190,7 @@ class LiveSubtitleService : Service() {
         overlay?.updateStatusColor(Color.rgb(16, 185, 129))
         captureJob?.cancel()
         processingJob?.cancel()
+        while (audioQueue.tryReceive().isSuccess) { /* discard stale audio from previous capture */ }
         processingJob = scope.launch(Dispatchers.IO) {
             for (pcm in audioQueue) {
                 if (!isActive) break
@@ -216,7 +217,7 @@ class LiveSubtitleService : Service() {
 
                 val rms = computeRms(readBuf, read)
                 val settings = repo.settings.value
-                if (rms >= minOf(settings.vadThreshold, 0.0015f)) {
+                if (rms >= settings.vadThreshold.coerceIn(0.0005f, 0.05f)) {
                     hasSpeech = true
                 }
                 chunkOut.write(readBuf, 0, read)
@@ -306,6 +307,8 @@ class LiveSubtitleService : Service() {
 
     override fun onDestroy() {
         captureJob?.cancel()
+        processingJob?.cancel()
+        audioQueue.cancel()
         runCatching { audioRecord?.stop() }
         runCatching { audioRecord?.release() }
         runCatching { mediaProjection?.stop() }
