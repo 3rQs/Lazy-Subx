@@ -35,7 +35,9 @@ class SettingsRepository(context: Context) {
             playTranslatedAudio = prefs.getBoolean("playTranslatedAudio", false),
             translatedVolume = prefs.getFloat("translatedVolume", 1.0f),
             geminiFlashTestMode = prefs.getBoolean("geminiFlashTestMode", false),
-            geminiLiveEnabled = prefs.getBoolean("geminiLiveEnabled", true),
+            // Gemini 4 Live Translate requires Vertex AI OAuth + a project-scoped backend token broker.
+            // Do not enable the API-key-only WebSocket path; it cannot authenticate to this model.
+            geminiLiveEnabled = false,
             geminiLiveModel = prefs.getString("geminiLiveModel", "gemini-4-live-translate") ?: "gemini-4-live-translate",
             sourceLanguage = srcLang,
             targetLanguage = prefs.getString("targetLanguage", "th") ?: "th",
@@ -125,7 +127,7 @@ class SettingsRepository(context: Context) {
             playTranslatedAudio = root.optBoolean("playTranslatedAudio", defaults.playTranslatedAudio),
             translatedVolume = root.optDouble("translatedVolume", defaults.translatedVolume.toDouble()).toFloat().coerceIn(0f, 1f),
             geminiFlashTestMode = root.optBoolean("geminiFlashTestMode", defaults.geminiFlashTestMode),
-            geminiLiveEnabled = root.optBoolean("geminiLiveEnabled", defaults.geminiLiveEnabled),
+            geminiLiveEnabled = false,
             geminiLiveModel = root.optString("geminiLiveModel", defaults.geminiLiveModel).ifBlank { defaults.geminiLiveModel },
             sourceLanguage = runCatching { SourceLanguageFocus.valueOf(root.optString("sourceLanguage", defaults.sourceLanguage.name)) }.getOrDefault(defaults.sourceLanguage),
             targetLanguage = root.optString("targetLanguage", defaults.targetLanguage).ifBlank { "th" },

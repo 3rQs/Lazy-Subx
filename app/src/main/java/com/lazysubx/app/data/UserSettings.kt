@@ -29,7 +29,7 @@ data class UserSettings(
     val playTranslatedAudio: Boolean = false,
     val translatedVolume: Float = 1.0f,
     val geminiFlashTestMode: Boolean = false,
-    val geminiLiveEnabled: Boolean = true,
+    val geminiLiveEnabled: Boolean = false,
     val geminiLiveModel: String = "gemini-4-live-translate",
 
     val sourceLanguage: SourceLanguageFocus = SourceLanguageFocus.AUTO,

@@ -353,7 +353,6 @@ private fun ApiAndPromptTab(
 
     var geminiModel by remember(settings.geminiModel) { mutableStateOf(settings.geminiModel) }
     var geminiLiveModel by remember(settings.geminiLiveModel) { mutableStateOf(settings.geminiLiveModel) }
-    var geminiLiveEnabled by remember(settings.geminiLiveEnabled) { mutableStateOf(settings.geminiLiveEnabled) }
     var geminiApiKey by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
     var showGeminiKey by remember { mutableStateOf(false) }
     var geminiTesting by remember { mutableStateOf(false) }
@@ -378,26 +377,16 @@ private fun ApiAndPromptTab(
     ) {
         // ---- Gemini Card (Primary) ----
         SectionCard("#Gemini · ระบบแปลสด") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("ใช้ Gemini Live แปลเสียงโดยตรง", color = Color.White, fontSize = 14.sp)
-                    Text("ปิดเพื่อใช้ Fun-voice ASR + Gemini แบบเดิม", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                }
-                Switch(checked = geminiLiveEnabled, onCheckedChange = { geminiLiveEnabled = it })
-            }
-            if (geminiLiveEnabled) {
-                OutlinedTextField(
-                    value = geminiLiveModel,
-                    onValueChange = { geminiLiveModel = it },
-                    label = { Text("Live model (ค่าแนะนำ: gemini-4-live-translate)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            Text(
+                "โหมดหลัก: Fun-voice ASR → Gemini แปลไทย",
+                color = Color.White,
+                fontSize = 14.sp
+            )
+            Text(
+                "Gemini 4 Live Translate ต้องใช้ Google Cloud Vertex AI OAuth และ project/location token broker ไม่ใช่ Gemini API Key อย่างเดียว จึงปิดเส้นทาง Live ที่ยังยืนยันตัวตนไม่ถูกต้องไว้ก่อน เพื่อไม่ให้แอปเชื่อมต่อแล้วล้มเหลว",
+                color = Color(0xFFFBBF24),
+                fontSize = 12.sp
+            )
             OutlinedTextField(
                 value = geminiModel,
                 onValueChange = { geminiModel = it },
@@ -435,7 +424,7 @@ private fun ApiAndPromptTab(
                             it.copy(
                                 geminiModel = geminiModel.trim(),
                                 geminiLiveModel = geminiLiveModel.trim(),
-                                geminiLiveEnabled = geminiLiveEnabled,
+                                geminiLiveEnabled = false,
                                 geminiApiKey = geminiApiKey.trim(),
                                 systemPrompt = prompt.trim()
                             )
@@ -452,23 +441,15 @@ private fun ApiAndPromptTab(
                         val draft = settings.copy(
                             geminiModel = geminiModel.trim(),
                             geminiLiveModel = geminiLiveModel.trim(),
-                            geminiLiveEnabled = geminiLiveEnabled,
+                            geminiLiveEnabled = false,
                             geminiApiKey = geminiApiKey.trim(),
                             systemPrompt = prompt.trim()
                         )
                         scope.launch {
-                            geminiTestResult = if (draft.geminiLiveEnabled) {
-                                com.lazysubx.app.network.GeminiLiveClient(
-                                    apiKey = draft.geminiApiKey,
-                                    model = draft.geminiLiveModel,
-                                    targetLanguage = draft.targetLanguage
-                                ).testConnection()
-                            } else {
-                                translatorClient.testConnection(draft).fold(
-                                    onSuccess = { com.lazysubx.app.network.TestResult(true, it, 0L) },
-                                    onFailure = { com.lazysubx.app.network.TestResult(false, it.message ?: it.javaClass.simpleName, 0L) }
-                                )
-                            }
+                            geminiTestResult = translatorClient.testConnection(draft).fold(
+                                onSuccess = { com.lazysubx.app.network.TestResult(true, it, 0L) },
+                                onFailure = { com.lazysubx.app.network.TestResult(false, it.message ?: it.javaClass.simpleName, 0L) }
+                            )
                             geminiTesting = false
                         }
                     },

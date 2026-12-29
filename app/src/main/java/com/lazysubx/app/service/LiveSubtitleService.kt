@@ -234,7 +234,6 @@ class LiveSubtitleService : Service() {
             model = settings.geminiLiveModel,
             targetLanguage = settings.targetLanguage,
             contextHint = contextHint,
-            customTranslationGuidance = settings.systemPrompt,
             onDraft = { source, translated ->
                 scope.launch(Dispatchers.Main.immediate) { renderLiveDraft(source, translated) }
             },

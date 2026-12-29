@@ -21,51 +21,12 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Gemini may emit transcript deltas or cumulative snapshots. Merge strict
- * cumulative extensions without deleting genuine repeated spoken words.
- */
-internal class LiveTranscriptAccumulator {
-    private val text = StringBuilder()
-    private val checkpointPrefix = StringBuilder()
-    private var cumulativeSnapshots = false
-    val value: String get() = text.toString()
-
-    fun append(chunk: String): Boolean {
-        val continuation = if (checkpointPrefix.isNotEmpty() && chunk.startsWith(checkpointPrefix.toString())) {
-            chunk.substring(checkpointPrefix.length)
-        } else chunk
-        if (continuation.isEmpty()) return false
-        if (text.isNotEmpty() && continuation.length > text.length && continuation.startsWith(text.toString())) {
-            text.append(continuation.substring(text.length))
-            cumulativeSnapshots = true
-        } else if (cumulativeSnapshots && continuation == text.toString()) {
-            return false
-        } else {
-            text.append(continuation)
-        }
-        return true
-    }
-
-    fun checkpoint() {
-        if (cumulativeSnapshots) checkpointPrefix.append(text)
-        text.clear()
-    }
-
-    fun reset() {
-        text.clear()
-        checkpointPrefix.clear()
-        cumulativeSnapshots = false
-    }
-}
-
 /** Gemini Live Translation: continuous PCM input, source/translation transcript events. */
 class GeminiLiveClient(
     private val apiKey: String,
     private val model: String = DEFAULT_MODEL,
     private val targetLanguage: String = "th",
     private val contextHint: String = "",
-    private val customTranslationGuidance: String = "",
     private val onDraft: (source: String, translated: String) -> Unit = { _, _ -> },
     private val onFinal: (source: String, translated: String) -> Unit = { _, _ -> },
     private val onError: (message: String) -> Unit = {},
@@ -84,8 +45,8 @@ class GeminiLiveClient(
     private val transcriptLock = Any()
     private val audioLock = Any()
     private val pendingAudio = ByteArrayOutputStream(AUDIO_FRAME_BYTES * 2)
-    private val sourceText = LiveTranscriptAccumulator()
-    private val translatedText = LiveTranscriptAccumulator()
+    private val sourceText = StringBuilder()
+    private val translatedText = StringBuilder()
     private var quietCommitJob: Job? = null
     private var maxCommitJob: Job? = null
 
@@ -100,7 +61,7 @@ class GeminiLiveClient(
 
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (!webSocket.send(buildSetupMessage(model, targetLanguage, contextHint, customTranslationGuidance))) {
+                if (!webSocket.send(buildSetupMessage(model, targetLanguage, contextHint))) {
                     reportFailure("ส่งคำสั่งเริ่ม Gemini Live ไม่สำเร็จ")
                 }
             }
@@ -159,10 +120,10 @@ class GeminiLiveClient(
         synchronized(transcriptLock) {
             val input = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
             val output = content.optJSONObject("outputTranscription")?.optString("text").orEmpty()
-            if (input.isNotBlank()) changed = sourceText.append(input) || changed
-            if (output.isNotBlank()) changed = translatedText.append(output) || changed
-            draftSource = sourceText.value
-            draftTranslation = translatedText.value
+            if (input.isNotBlank()) { sourceText.append(input); changed = true }
+            if (output.isNotBlank()) { translatedText.append(output); changed = true }
+            draftSource = sourceText.toString()
+            draftTranslation = translatedText.toString()
         }
         if (changed) {
             runCatching { onDraft(draftSource, draftTranslation) }
@@ -170,8 +131,8 @@ class GeminiLiveClient(
         }
         if (content.optBoolean("interrupted")) {
             synchronized(transcriptLock) {
-                sourceText.reset()
-                translatedText.reset()
+                sourceText.clear()
+                translatedText.clear()
                 quietCommitJob?.cancel()
                 maxCommitJob?.cancel()
                 quietCommitJob = null
@@ -208,13 +169,13 @@ class GeminiLiveClient(
 
     private fun commitPendingTurn() {
         val pair = synchronized(transcriptLock) {
-            val source = sourceText.value.trim()
-            val translated = translatedText.value.trim()
+            val source = sourceText.toString().trim()
+            val translated = translatedText.toString().trim()
             if (source.isBlank() || translated.isBlank()) {
                 null
             } else {
-                sourceText.checkpoint()
-                translatedText.checkpoint()
+                sourceText.clear()
+                translatedText.clear()
                 quietCommitJob?.cancel()
                 maxCommitJob?.cancel()
                 quietCommitJob = null
@@ -298,21 +259,16 @@ class GeminiLiveClient(
         const val AUDIO_FRAME_DURATION_MS = 100
         const val AUDIO_FRAME_BYTES = SAMPLE_RATE_HZ * 2 * AUDIO_FRAME_DURATION_MS / 1000
         private const val MAX_OUTBOUND_QUEUE_BYTES = 256 * 1024
-        private const val QUIET_COMMIT_MS = 1_250L
-        private const val TURN_TAIL_COMMIT_MS = 500L
-        private const val MAX_PENDING_TURN_MS = 15_000L
+        private const val QUIET_COMMIT_MS = 1_100L
+        private const val TURN_TAIL_COMMIT_MS = 450L
+        private const val MAX_PENDING_TURN_MS = 4_000L
         private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
-        internal fun buildSetupMessage(
-            model: String,
-            targetLanguage: String,
-            contextHint: String = "",
-            customTranslationGuidance: String = ""
-        ): String =
+        internal fun buildSetupMessage(model: String, targetLanguage: String, contextHint: String = ""): String =
             JSONObject().put("setup", JSONObject()
                 .put("model", "models/$model")
                 .put("systemInstruction", JSONObject().put(
-                    "parts", JSONArray().put(JSONObject().put("text", buildSystemInstruction(contextHint, customTranslationGuidance)))
+                    "parts", JSONArray().put(JSONObject().put("text", buildSystemInstruction(contextHint)))
                 ))
                 .put("inputAudioTranscription", JSONObject())
                 .put("outputAudioTranscription", JSONObject())
@@ -324,16 +280,12 @@ class GeminiLiveClient(
                 )
             ).toString()
 
-        private fun buildSystemInstruction(contextHint: String, customTranslationGuidance: String): String {
+        private fun buildSystemInstruction(contextHint: String): String {
             val instruction = StringBuilder()
                 .append("Translate incoming Japanese or Chinese speech into natural, concise Thai suitable for live subtitles. ")
                 .append("Use the ongoing audio context to resolve omitted subjects, pronouns, references, speaker intent, and tone. ")
                 .append("Keep names, numbers, dates, and recurring terms consistent. Preserve meaning and emotional tone. ")
-                .append("Do not summarize, explain, add details, or guess missing content. Translate only into natural Thai. ")
-            val guidance = customTranslationGuidance.trim().take(1_000)
-            if (guidance.isNotBlank()) {
-                instruction.append("Additional translation guidance: ").append(guidance).append(" ")
-            }
+                .append("Do not summarize, explain, add details, or guess missing content. Translate only into natural Thai.")
             val context = contextHint.trim().takeLast(1_200)
             if (context.isNotBlank()) {
                 instruction.append(" Previous conversation context for reference only; do not translate it again: ")
