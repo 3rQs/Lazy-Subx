@@ -245,7 +245,7 @@ private fun HomeTab(
                     color = Color.White
                 )
                 Text(
-                    "ASR: ${settings.asrName} (${settings.asrModel})  •  แปล: ${settings.translationProvider.displayName}",
+                    "โหมด: ${settings.translationProvider.displayName}",
                     fontSize = 12.sp,
                     color = Color(0xFFCBD5E1)
                 )
@@ -284,32 +284,22 @@ private fun HomeTab(
             }
         }
 
-        SectionCard("ตัวแปลภาษาด่วน") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                FilterChip(
-                    selected = settings.translationProvider == TranslationProvider.NVIDIA,
-                    onClick = { repo.update { it.copy(translationProvider = TranslationProvider.NVIDIA) } },
-                    label = { Text("NVIDIA NIM (หลัก)") },
-                    modifier = Modifier.weight(1f)
-                )
-                FilterChip(
-                    selected = settings.translationProvider == TranslationProvider.GOOGLE_DIRECT,
-                    onClick = { repo.update { it.copy(translationProvider = TranslationProvider.GOOGLE_DIRECT) } },
-                    label = { Text("Google แปลตรง") },
-                    modifier = Modifier.weight(1f)
-                )
+        SectionCard("เลือกโหมดการแปลด่วน") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TranslationProvider.entries.forEach { provider ->
+                    FilterChip(
+                        selected = settings.translationProvider == provider,
+                        onClick = { repo.update { it.copy(translationProvider = provider) } },
+                        label = { Text(provider.displayName) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
 
-        SectionCard("ตัวอย่างข้อความล่าสุด") {
+        SectionCard("คำแปลล่าสุด") {
             Text(
-                liveState.lastSource.ifBlank { "ยังไม่มีข้อความต้นฉบับ..." },
-                color = Color(0xFFFFE082),
-                fontSize = 13.sp
-            )
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-            Text(
-                liveState.lastTranslated.ifBlank { "คำแปลภาษาไทยจะแสดงที่นี่และบนหน้าต่างลอย" },
+                liveState.lastTranslated.ifBlank { "คำแปลภาษาไทยจะไหลแสดงที่นี่และบนหน้าต่างลอย" },
                 color = Color.White,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium
@@ -327,6 +317,14 @@ private fun ApiAndPromptTab(
 ) {
     val scope = rememberCoroutineScope()
 
+    var geminiModel by remember(settings.geminiModel) { mutableStateOf(settings.geminiModel) }
+    var geminiApiKey by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
+    var showGeminiKey by remember { mutableStateOf(false) }
+    var geminiTesting by remember { mutableStateOf(false) }
+    var geminiTestResult by remember { mutableStateOf<TestResult?>(null) }
+
+    var prompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
+
     var asrName by remember(settings.asrName) { mutableStateOf(settings.asrName) }
     var asrEndpoint by remember(settings.asrEndpoint) { mutableStateOf(settings.asrEndpoint) }
     var asrModel by remember(settings.asrModel) { mutableStateOf(settings.asrModel) }
@@ -338,7 +336,6 @@ private fun ApiAndPromptTab(
     var trEndpoint by remember(settings.translatorEndpoint) { mutableStateOf(settings.translatorEndpoint) }
     var trModel by remember(settings.translatorModel) { mutableStateOf(settings.translatorModel) }
     var trApiKey by remember(settings.translatorApiKey) { mutableStateOf(settings.translatorApiKey) }
-    var prompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
     var trTesting by remember { mutableStateOf(false) }
     var trTestResult by remember { mutableStateOf<TestResult?>(null) }
     var showTrKey by remember { mutableStateOf(false) }
@@ -350,6 +347,75 @@ private fun ApiAndPromptTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // ---- Gemini Card (Primary) ----
+        SectionCard("#Gemini · แปลไทยธรรมชาติ (ค่าหลัก)") {
+            OutlinedTextField(
+                value = geminiModel,
+                onValueChange = { geminiModel = it },
+                label = { Text("Gemini Model (เช่น gemini-3.5-flash-lite)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = geminiApiKey,
+                onValueChange = { geminiApiKey = it },
+                label = { Text("Gemini API Key (AIza...)") },
+                singleLine = true,
+                visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
+                        Icon(if (showGeminiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = prompt,
+                onValueChange = { prompt = it },
+                label = { Text("System Prompt (ใช้ร่วมกับ Gemini & NVIDIA)") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        repo.update {
+                            it.copy(
+                                geminiModel = geminiModel.trim(),
+                                geminiApiKey = geminiApiKey.trim(),
+                                systemPrompt = prompt.trim()
+                            )
+                        }
+                        geminiTestResult = TestResult(true, "บันทึกการตั้งค่า Gemini & Prompt แล้ว", 0)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("บันทึก") }
+
+                OutlinedButton(
+                    enabled = !geminiTesting,
+                    onClick = {
+                        geminiTesting = true
+                        val draft = settings.copy(
+                            geminiModel = geminiModel.trim(),
+                            geminiApiKey = geminiApiKey.trim(),
+                            systemPrompt = prompt.trim()
+                        )
+                        scope.launch {
+                            geminiTestResult = translatorClient.testGemini(draft)
+                            geminiTesting = false
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (geminiTesting) "กำลังทดสอบ..." else "ทดสอบ") }
+            }
+
+            geminiTestResult?.let { StatusBanner(it) }
+        }
+
+        // ---- ASR Card ----
         SectionCard("#ASR · ถอดเสียง (Sensvoice)") {
             OutlinedTextField(value = asrName, onValueChange = { asrName = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = asrEndpoint, onValueChange = { asrEndpoint = it }, label = { Text("Endpoint") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -394,22 +460,8 @@ private fun ApiAndPromptTab(
             asrTestResult?.let { StatusBanner(it) }
         }
 
-        SectionCard("#Translator · แปลภาษา (NVIDIA NIM / Google)") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                FilterChip(
-                    selected = settings.translationProvider == TranslationProvider.NVIDIA,
-                    onClick = { repo.update { it.copy(translationProvider = TranslationProvider.NVIDIA) } },
-                    label = { Text("NVIDIA NIM") },
-                    modifier = Modifier.weight(1f)
-                )
-                FilterChip(
-                    selected = settings.translationProvider == TranslationProvider.GOOGLE_DIRECT,
-                    onClick = { repo.update { it.copy(translationProvider = TranslationProvider.GOOGLE_DIRECT) } },
-                    label = { Text("Google แปลตรง") },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
+        // ---- NVIDIA Card ----
+        SectionCard("#NVIDIA NIM (ตัวเลือกเสริม)") {
             OutlinedTextField(value = trName, onValueChange = { trName = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = trEndpoint, onValueChange = { trEndpoint = it }, label = { Text("Endpoint") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = trModel, onValueChange = { trModel = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -427,15 +479,6 @@ private fun ApiAndPromptTab(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            OutlinedTextField(
-                value = prompt,
-                onValueChange = { prompt = it },
-                label = { Text("System Prompt (ปรับสไตล์ภาษาไทยธรรมชาติ)") },
-                minLines = 3,
-                maxLines = 6,
-                modifier = Modifier.fillMaxWidth()
-            )
-
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = {
@@ -444,11 +487,10 @@ private fun ApiAndPromptTab(
                                 translatorName = trName.trim(),
                                 translatorEndpoint = trEndpoint.trim(),
                                 translatorModel = trModel.trim(),
-                                translatorApiKey = trApiKey.trim(),
-                                systemPrompt = prompt.trim()
+                                translatorApiKey = trApiKey.trim()
                             )
                         }
-                        trTestResult = TestResult(true, "บันทึกการตั้งค่า Translator & Prompt แล้ว", 0)
+                        trTestResult = TestResult(true, "บันทึกการตั้งค่า NVIDIA แล้ว", 0)
                     },
                     modifier = Modifier.weight(1f)
                 ) { Text("บันทึก") }
@@ -458,6 +500,7 @@ private fun ApiAndPromptTab(
                     onClick = {
                         trTesting = true
                         val draft = settings.copy(
+                            translationProvider = TranslationProvider.NVIDIA,
                             translatorName = trName.trim(),
                             translatorEndpoint = trEndpoint.trim(),
                             translatorModel = trModel.trim(),
@@ -507,7 +550,7 @@ private fun OverlaySettingsTab(settings: UserSettings, repo: SettingsRepository)
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("แสดงต้นฉบับคู่กับคำแปล (Bilingual)", fontSize = 14.sp)
+                Text("แสดงต้นฉบับคู่กับคำแปล (ปิด = แปลไทยล้วน)", fontSize = 13.sp)
                 Switch(
                     checked = settings.bilingual,
                     onCheckedChange = { checked -> repo.update { it.copy(bilingual = checked) } }

@@ -21,6 +21,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.lazysubx.app.MainActivity
 import com.lazysubx.app.data.SettingsRepository
+import com.lazysubx.app.data.TranslationProvider
 import com.lazysubx.app.network.AsrClient
 import com.lazysubx.app.network.TranslatorClient
 import com.lazysubx.app.overlay.SubtitleOverlayController
@@ -56,8 +57,8 @@ class LiveSubtitleService : Service() {
     private var audioRecord: AudioRecord? = null
     private var captureJob: Job? = null
 
-    private val sourceBuffer = ArrayDeque<String>()
-    private val outputBuffer = ArrayDeque<String>()
+    private val sourceHistory = ArrayDeque<String>()
+    private val translatedHistory = ArrayDeque<String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -74,8 +75,8 @@ class LiveSubtitleService : Service() {
             },
             onCloseRequested = { stopSelf() },
             onRestartRequested = {
-                sourceBuffer.clear()
-                outputBuffer.clear()
+                sourceHistory.clear()
+                translatedHistory.clear()
                 overlay?.updateTranscripts("", "กำลังฟังเสียงสื่อ...")
             },
             onRestartAppRequested = { stopSelf() },
@@ -128,7 +129,7 @@ class LiveSubtitleService : Service() {
         overlay?.updateStatusColor(Color.rgb(16, 185, 129))
 
         startMediaCapture(resultCode, data)
-        _liveState.value = _liveState.value.copy(isRunning = true, statusText = "กำลังถอดเสียงและแปลสด")
+        _liveState.value = _liveState.value.copy(isRunning = true, statusText = "กำลังแปลซับสด")
         return START_STICKY
     }
 
@@ -202,31 +203,54 @@ class LiveSubtitleService : Service() {
     private fun processAudioChunk(pcm: ByteArray) {
         scope.launch(Dispatchers.IO) {
             val settings = repo.settings.value
-            val asrRes = asrClient.transcribe(pcm, settings)
-            val transcript = asrRes.getOrNull()?.trim().orEmpty()
-            if (transcript.isBlank()) return@launch
+            val recentCtx = synchronized(translatedHistory) { translatedHistory.toList() }
 
-            val transRes = translatorClient.translate(transcript, settings)
-            val translated = transRes.getOrElse { "[แปลไม่สำเร็จ: ${it.message}]" }
-
-            launch(Dispatchers.Main) {
-                appendLine(sourceBuffer, transcript)
-                appendLine(outputBuffer, translated)
-                overlay?.updateTranscripts(
-                    sourceBuffer.joinToString("\n"),
-                    outputBuffer.joinToString("\n")
-                )
-                _liveState.value = _liveState.value.copy(
-                    lastSource = transcript,
-                    lastTranslated = translated
-                )
+            if (settings.translationProvider == TranslationProvider.GEMINI) {
+                // Direct Audio -> Natural Thai via Gemini 3.5 Flash Lite (skips Sensvoice)
+                val transRes = translatorClient.translateAudioDirectWithGemini(pcm, settings, recentCtx)
+                val translated = transRes.getOrElse { "[Gemini Error: ${it.message}]" }
+                if (translated.isBlank()) return@launch
+                pushSubtitle(source = "", translated = translated, bilingual = settings.bilingual)
+                return@launch
             }
+
+            // ASR (Sensvoice) -> Filter noise -> Translate
+            val asrRes = asrClient.transcribe(pcm, settings)
+            val rawTranscript = asrRes.getOrNull()?.trim().orEmpty()
+            val cleanTranscript = TranslatorClient.sanitizeSubtitle(rawTranscript)
+            if (cleanTranscript.isBlank()) return@launch
+
+            val transRes = translatorClient.translate(cleanTranscript, settings, recentCtx)
+            val translated = transRes.getOrElse { "[แปลไม่สำเร็จ: ${it.message}]" }
+            if (translated.isBlank()) return@launch
+
+            pushSubtitle(source = cleanTranscript, translated = translated, bilingual = settings.bilingual)
         }
     }
 
-    private fun appendLine(buf: ArrayDeque<String>, line: String) {
-        if (buf.size >= 12) buf.removeFirst()
-        buf.addLast(line)
+    private fun pushSubtitle(source: String, translated: String, bilingual: Boolean) {
+        scope.launch(Dispatchers.Main) {
+            val outputFlow: String
+            val sourceFlow: String
+            synchronized(translatedHistory) {
+                if (translatedHistory.size >= 40) translatedHistory.removeFirst()
+                translatedHistory.addLast(translated)
+                outputFlow = translatedHistory.joinToString("\n")
+
+                if (source.isNotBlank()) {
+                    if (sourceHistory.size >= 40) sourceHistory.removeFirst()
+                    sourceHistory.addLast(source)
+                }
+                sourceFlow = if (bilingual && source.isNotBlank()) sourceHistory.lastOrNull().orEmpty() else ""
+            }
+
+            // Clean Thai-only flowing stream by default; scrollable history built in
+            overlay?.updateTranscripts(sourceFlow, outputFlow)
+            _liveState.value = _liveState.value.copy(
+                lastSource = source,
+                lastTranslated = translated
+            )
+        }
     }
 
     private fun computeRms(buf: ByteArray, len: Int): Float {
