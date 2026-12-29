@@ -66,6 +66,80 @@ class SettingsRepository(context: Context) {
         return next
     }
 
+    fun exportSettingsJson(): String {
+        val s = _settings.value
+        return org.json.JSONObject().apply {
+            put("format", "lazy-subx-settings")
+            put("version", 1)
+            put("overlayX", s.overlayX)
+            put("overlayY", s.overlayY)
+            put("overlayWidthDp", s.overlayWidthDp)
+            put("overlayHeightDp", s.overlayHeightDp)
+            put("fontSizeSp", s.fontSizeSp.toDouble())
+            put("backgroundAlpha", s.backgroundAlpha.toDouble())
+            put("sentenceNewLine", s.sentenceNewLine)
+            put("bilingual", s.bilingual)
+            put("overlayAutoHideMs", s.overlayAutoHideMs)
+            put("playTranslatedAudio", s.playTranslatedAudio)
+            put("translatedVolume", s.translatedVolume.toDouble())
+            put("sourceLanguage", s.sourceLanguage.name)
+            put("targetLanguage", s.targetLanguage)
+            put("chunkDurationMs", s.chunkDurationMs)
+            put("vadThreshold", s.vadThreshold.toDouble())
+            put("asrName", s.asrName)
+            put("asrEndpoint", s.asrEndpoint)
+            put("asrModel", s.asrModel)
+            put("asrApiKey", s.asrApiKey)
+            put("geminiModel", s.geminiModel)
+            put("geminiApiKey", s.geminiApiKey)
+            put("translationProvider", s.translationProvider.name)
+            put("translatorName", s.translatorName)
+            put("translatorEndpoint", s.translatorEndpoint)
+            put("translatorModel", s.translatorModel)
+            put("translatorApiKey", s.translatorApiKey)
+            put("systemPrompt", s.systemPrompt)
+        }.toString(2)
+    }
+
+    fun importSettingsJson(json: String): UserSettings {
+        val root = org.json.JSONObject(json)
+        require(root.optString("format") == "lazy-subx-settings") { "ไฟล์นี้ไม่ใช่ไฟล์สำรองการตั้งค่า Lazy-Subx" }
+        require(root.optInt("version", 0) in 1..1) { "ไม่รองรับเวอร์ชันไฟล์ตั้งค่านี้" }
+        val defaults = UserSettings()
+        val imported = defaults.copy(
+            overlayX = root.optInt("overlayX", defaults.overlayX),
+            overlayY = root.optInt("overlayY", defaults.overlayY),
+            overlayWidthDp = root.optInt("overlayWidthDp", defaults.overlayWidthDp).coerceIn(160, 1200),
+            overlayHeightDp = root.optInt("overlayHeightDp", defaults.overlayHeightDp).coerceIn(64, 1200),
+            fontSizeSp = root.optDouble("fontSizeSp", defaults.fontSizeSp.toDouble()).toFloat().coerceIn(10f, 48f),
+            backgroundAlpha = root.optDouble("backgroundAlpha", defaults.backgroundAlpha.toDouble()).toFloat().coerceIn(0f, 1f),
+            sentenceNewLine = root.optBoolean("sentenceNewLine", defaults.sentenceNewLine),
+            bilingual = root.optBoolean("bilingual", defaults.bilingual),
+            overlayAutoHideMs = root.optLong("overlayAutoHideMs", defaults.overlayAutoHideMs).coerceIn(0L, 60_000L),
+            playTranslatedAudio = root.optBoolean("playTranslatedAudio", defaults.playTranslatedAudio),
+            translatedVolume = root.optDouble("translatedVolume", defaults.translatedVolume.toDouble()).toFloat().coerceIn(0f, 1f),
+            sourceLanguage = runCatching { SourceLanguageFocus.valueOf(root.optString("sourceLanguage", defaults.sourceLanguage.name)) }.getOrDefault(defaults.sourceLanguage),
+            targetLanguage = root.optString("targetLanguage", defaults.targetLanguage).ifBlank { "th" },
+            chunkDurationMs = root.optInt("chunkDurationMs", defaults.chunkDurationMs).coerceIn(1000, 10_000),
+            vadThreshold = root.optDouble("vadThreshold", defaults.vadThreshold.toDouble()).toFloat().coerceIn(0.0001f, 0.1f),
+            asrName = root.optString("asrName", defaults.asrName),
+            asrEndpoint = root.optString("asrEndpoint", defaults.asrEndpoint),
+            asrModel = root.optString("asrModel", defaults.asrModel),
+            asrApiKey = root.optString("asrApiKey", defaults.asrApiKey),
+            geminiModel = root.optString("geminiModel", defaults.geminiModel),
+            geminiApiKey = root.optString("geminiApiKey", defaults.geminiApiKey),
+            translationProvider = runCatching { TranslationProvider.valueOf(root.optString("translationProvider", defaults.translationProvider.name)) }.getOrDefault(defaults.translationProvider),
+            translatorName = root.optString("translatorName", defaults.translatorName),
+            translatorEndpoint = root.optString("translatorEndpoint", defaults.translatorEndpoint),
+            translatorModel = root.optString("translatorModel", defaults.translatorModel),
+            translatorApiKey = root.optString("translatorApiKey", defaults.translatorApiKey),
+            systemPrompt = root.optString("systemPrompt", defaults.systemPrompt)
+        )
+        save(imported)
+        _settings.value = imported
+        return imported
+    }
+
     private fun save(s: UserSettings) {
         prefs.edit()
             .putInt("overlayX", s.overlayX)
