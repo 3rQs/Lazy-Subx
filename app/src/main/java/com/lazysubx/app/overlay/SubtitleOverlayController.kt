@@ -34,6 +34,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import com.lazysubx.app.R
+import com.lazysubx.app.data.TranslationProvider
 import com.lazysubx.app.data.UserSettings
 import kotlin.math.abs
 import kotlin.math.max
@@ -1168,8 +1169,9 @@ class SubtitleOverlayController(
         return panel
     }
 
-    /** ASR + text translation does not synthesize translated speech audio. */
-    private fun providerHasVoice(): Boolean = false
+    /** Text-only Groq/GLM and Gemini Flash modes do not expose translated-audio controls. */
+    private fun providerHasVoice(): Boolean =
+        settings.translationProvider == TranslationProvider.GEMINI && !settings.geminiFlashTestMode
 
     private fun updateTuneButtonState() {
         (tuneButton?.background as? GradientDrawable)?.setColor(
