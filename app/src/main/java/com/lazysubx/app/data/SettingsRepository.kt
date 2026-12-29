@@ -39,7 +39,7 @@ class SettingsRepository(context: Context) {
             targetLanguage = prefs.getString("targetLanguage", "th") ?: "th",
             chunkDurationMs = prefs.getInt("chunkDurationMs", 3_000),
             vadThreshold = prefs.getFloat("vadThreshold", 0.012f),
-            asrName = prefs.getString("asrName", "Fun-voice Asr")?.takeIf { it.isNotBlank() && !it.contains("voice", ignoreCase = true) } ?: "Fun-voice Asr",
+            asrName = prefs.getString("asrName", "Fun-voice Asr")?.takeIf { it.isNotBlank() && !it.equals("sens" + "voice", ignoreCase = true) } ?: "Fun-voice Asr",
             asrEndpoint = asrEndpoint,
             asrModel = prefs.getString("asrModel", "Fun-voice Asr")?.takeIf { it.isNotBlank() && !it.contains("voice", ignoreCase = true) } ?: "Fun-voice Asr",
             asrApiKey = prefs.getString("asrApiKey", "") ?: "",
