@@ -61,8 +61,6 @@ class GeminiLiveWebSocketClient(
     private fun setup(s: UserSettings): String {
         val generation = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
-            .put("inputAudioTranscription", JSONObject())
-            .put("outputAudioTranscription", JSONObject())
             .put("translationConfig", JSONObject()
                 // ถ้าไม่ระบุ ค่าเริ่มต้นคือภาษาอังกฤษ
                 .put("targetLanguageCode", s.targetLanguage.ifBlank { "th" })
@@ -70,7 +68,7 @@ class GeminiLiveWebSocketClient(
         val model = s.geminiLiveModel.ifBlank { "gemini-4-live-translate" }
         return JSONObject().put("setup", JSONObject()
             .put("model", "models/$model")
-            .put("generationConfig", generation)).toString()
+            .put("generationConfig", generation).put("inputAudioTranscription", JSONObject()).put("outputAudioTranscription", JSONObject())).toString()
     }
 
     private fun handle(ws: WebSocket, raw: String) {
