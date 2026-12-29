@@ -62,9 +62,9 @@ class LiveSubtitleService : Service() {
     private var processingJob: Job? = null
     private var liveConnectJob: Job? = null
     private var liveClient: GeminiLiveClient? = null
-    private var liveDraftSource: String = ""
+    @Volatile private var liveStreamingActive = false
     private var liveDraftThai: String = ""
-    private val audioQueue = Channel<ByteArray>(capacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    private val audioQueue = Channel<ByteArray>(capacity = 4)
 
     private val flowingThai = StringBuilder()
     private val recentContext = ArrayDeque<String>()
@@ -87,7 +87,6 @@ class LiveSubtitleService : Service() {
                 synchronized(flowingThai) {
                     flowingThai.clear()
                     recentContext.clear()
-                    liveDraftSource = ""
                     liveDraftThai = ""
                 }
                 overlay?.updateTranscripts("", "กำลังเชื่อมต่อใหม่และฟังเสียงสื่อ...")
@@ -198,8 +197,10 @@ class LiveSubtitleService : Service() {
                         _liveState.value = _liveState.value.copy(statusText = message)
                         overlay?.updateStatusColor(Color.rgb(239, 68, 68))
                         overlay?.updateTranscripts("", message)
-                        Toast.makeText(this@LiveSubtitleService, message, Toast.LENGTH_LONG).show()
-                        stopSelf()
+                        if (liveStreamingActive) {
+                            Toast.makeText(this@LiveSubtitleService, message, Toast.LENGTH_LONG).show()
+                            stopSelf()
+                        }
                     }
                 }
             )
@@ -208,11 +209,13 @@ class LiveSubtitleService : Service() {
                 try {
                     client.connect()
                     withContext(Dispatchers.Main.immediate) {
+                        liveStreamingActive = true
                         _liveState.value = _liveState.value.copy(statusText = "Gemini Live เชื่อมต่อแล้ว กำลังฟังเสียง")
                         overlay?.updateStatusColor(Color.rgb(16, 185, 129))
                         startGeminiLiveCapture(record, client)
                     }
                 } catch (error: Exception) {
+                    liveStreamingActive = false
                     client.close()
                     liveClient = null
                     withContext(Dispatchers.Main.immediate) {
@@ -275,7 +278,6 @@ class LiveSubtitleService : Service() {
         val settings = repo.settings.value
         val displayText: String
         synchronized(flowingThai) {
-            liveDraftSource = source
             liveDraftThai = translated
             displayText = buildString {
                 append(flowingThai)
@@ -342,7 +344,18 @@ class LiveSubtitleService : Service() {
 
                     if (hasSpeech && pcm.isNotEmpty()) {
                         hasSpeech = false
-                        audioQueue.trySend(pcm)
+                        if (audioQueue.trySend(pcm).isFailure) {
+                            withContext(Dispatchers.Main.immediate) {
+                                _liveState.value = _liveState.value.copy(
+                                    statusText = "คิว Fun-voice เต็ม ระบบหยุดเพื่อป้องกันการข้ามเสียง"
+                                )
+                                overlay?.updateStatusColor(Color.rgb(239, 68, 68))
+                                overlay?.updateTranscripts("", _liveState.value.statusText)
+                                Toast.makeText(this@LiveSubtitleService, _liveState.value.statusText, Toast.LENGTH_LONG).show()
+                                stopSelf()
+                            }
+                            return@launch
+                        }
                     }
                 }
             }
@@ -388,7 +401,6 @@ class LiveSubtitleService : Service() {
         withContext(Dispatchers.Main.immediate) {
             val textNow: String
             synchronized(flowingThai) {
-                liveDraftSource = ""
                 liveDraftThai = ""
                 if (recentContext.size >= 10) recentContext.removeFirst()
                 recentContext.addLast(source)
@@ -423,6 +435,7 @@ class LiveSubtitleService : Service() {
         captureJob?.cancel()
         processingJob?.cancel()
         liveConnectJob?.cancel()
+        liveStreamingActive = false
         runCatching { liveClient?.finishInput() }
         runCatching { liveClient?.close() }
         liveClient = null
