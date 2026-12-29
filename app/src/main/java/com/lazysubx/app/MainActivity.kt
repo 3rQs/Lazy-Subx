@@ -472,6 +472,7 @@ private fun ApiAndPromptTab(
                         val draft = settings.copy(
                             geminiModel = geminiModel.trim(),
                             geminiLiveModel = geminiLiveModel.trim(),
+                            geminiLiveTranslatePreviewModel = geminiLiveTranslatePreviewModel.trim(),
                             geminiLiveEnabled = false,
                             geminiApiKey = geminiApiKey.trim(),
                             systemPrompt = prompt.trim()
